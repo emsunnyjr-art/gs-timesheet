@@ -2,1112 +2,121 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<meta http-equiv="Pragma" content="no-cache">
-<meta http-equiv="Expires" content="0">
-<title>Powerfill Shift Encoder v5</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<title>A's Fuel — GS Apps</title>
+
+<!-- PWA: lets this be added to a phone's home screen and open without browser chrome -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="GS Apps">
+<link rel="apple-touch-icon" href="logo-256.png">
+<link rel="icon" href="logo-128.png">
+
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{background:#1a1a2e;color:#f0f4ff;font-family:'Segoe UI',sans-serif;min-height:100vh}
-.topbar{background:linear-gradient(135deg,#e65c00,#f9a825);padding:12px 16px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:100;box-shadow:0 2px 12px rgba(0,0,0,.4)}
-.logo{font-size:18px;font-weight:800;color:#fff}.logo span{font-weight:300;opacity:.8}
-.logo-sub{font-size:10px;color:rgba(255,255,255,.75)}
-.bdgs{display:flex;gap:6px;align-items:center}
-.bdg{background:rgba(0,0,0,.3);border-radius:6px;padding:4px 10px;font-size:11px;font-weight:700;color:#fff;border:1px solid rgba(255,255,255,.2)}
-.gear{background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.25);color:#fff;padding:5px 10px;border-radius:6px;font-size:16px;cursor:pointer}
-.mainnav{display:flex;background:#16213e;border-bottom:2px solid rgba(255,255,255,.08);overflow-x:auto;scrollbar-width:none}
-.mainnav::-webkit-scrollbar{display:none}
-.mnav{flex:0 0 auto;padding:11px 16px;font-size:11px;font-weight:700;color:#8899bb;cursor:pointer;border-bottom:2.5px solid transparent;white-space:nowrap;text-transform:uppercase;transition:color .15s}
-.mnav.act{color:#f9a825;border-bottom-color:#f9a825;background:rgba(249,168,37,.08)}
-.subtabs{display:flex;background:rgba(0,0,0,.2);overflow-x:auto;scrollbar-width:none;border-bottom:1px solid rgba(255,255,255,.08)}
-.subtabs::-webkit-scrollbar{display:none}
-.stab{flex:0 0 auto;padding:9px 14px;font-size:11px;font-weight:600;color:#8899bb;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;transition:all .15s}
-.stab.act{color:#fff;border-bottom-color:#4fc3f7;background:rgba(79,195,247,.12);font-weight:700}
-.mod{display:none}.mod.act{display:block}
-.pnl{display:none;padding:14px;max-width:820px;margin:0 auto}.pnl.act{display:block}
-.card{background:#1e2a45;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:14px;margin-bottom:12px}
-.ct{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#8899bb;margin-bottom:10px;display:flex;align-items:center;gap:6px}
-.dot{width:7px;height:7px;border-radius:50%;background:#f9a825;flex-shrink:0}
-.fl{font-size:10px;font-weight:600;color:#8899bb;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px}
-.fg{margin-bottom:10px}
-input,select,textarea{width:100%;background:#16213e;border:1px solid rgba(255,255,255,.12);border-radius:8px;color:#f0f4ff;font-size:14px;padding:8px 11px;font-family:inherit;outline:none;-webkit-appearance:none;appearance:none}
-input:focus,select:focus,textarea:focus{border-color:#f9a825}
-input[readonly]{color:#f9a825}
-select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='%238899bb'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;padding-right:28px}
-.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
-.btnmain{width:100%;padding:13px;background:linear-gradient(135deg,#e65c00,#f9a825);border:none;border-radius:12px;color:#fff;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:8px}
-.btnmain:disabled{opacity:.4;cursor:not-allowed}
-.btng{background:linear-gradient(135deg,#00c853,#00e676)!important}
-.btns{width:100%;padding:10px;background:transparent;border:1.5px solid rgba(255,255,255,.1);border-radius:8px;color:#8899bb;font-size:13px;cursor:pointer;margin-bottom:8px}
-.sg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
-.sg3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px}
-.sc{background:#243352;border-radius:10px;padding:11px;border:1px solid rgba(255,255,255,.08)}
-.sl{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#8899bb;margin-bottom:3px}
-.sv{font-size:18px;font-weight:800}
-.gld{color:#f9a825}.grn{color:#00e676}.red{color:#ff5252}.blu{color:#4fc3f7}
-/* product colors: U=green P=red D=yellow */
-.cu{color:#00e676}.cp{color:#ff5252}.cd{color:#f9a825}
-.sechdr{font-size:12px;font-weight:700;color:#f9a825;margin:14px 0 8px;padding-bottom:5px;border-bottom:1px solid rgba(255,255,255,.08)}
-.ptbl{width:100%;border-collapse:collapse;font-size:12px}
-.ptbl th{background:#0f3460;color:#f9a825;font-size:10px;font-weight:700;text-transform:uppercase;padding:7px 5px;text-align:center;border-bottom:1px solid rgba(255,255,255,.08)}
-.ptbl th.lft{text-align:left}
-.ptbl td{padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.06);text-align:center;vertical-align:middle}
-.ptbl input{padding:5px 6px;font-size:12px;text-align:right}
-.ptbl select{font-size:11px;padding:3px 18px 3px 4px}
-.scc{background:rgba(249,168,37,.1);color:#f9a825;font-weight:700;font-size:13px}
-.flc{background:rgba(255,82,82,.1);color:#ff5252;font-weight:700}
-.tfr td{background:rgba(249,168,37,.08);color:#f9a825;font-weight:700;font-size:13px;padding:8px 5px;border-top:2px solid #f9a825}
-.undo-btn{background:rgba(79,195,247,.15);border:1px solid rgba(79,195,247,.3);color:#4fc3f7;border-radius:4px;cursor:pointer;font-size:13px;padding:2px 5px;margin-right:2px;transition:background .15s}
-.undo-btn:hover{background:rgba(79,195,247,.3)}
-.warn-cell{font-size:11px;color:#ff5252;background:rgba(255,82,82,.07);padding:4px 8px;text-align:left;white-space:normal;word-break:break-word;line-height:1.5;border-bottom:1px solid rgba(255,82,82,.15)}
-.dtbl{width:100%;border-collapse:collapse}
-.dtbl th{padding:6px 4px;font-size:10px;color:#8899bb;background:#0f3460}
-.dtbl td{padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.06);font-size:13px}
-.dtbl input{text-align:right;padding:5px 8px}
-.dtf td{padding:8px 4px;color:#f9a825;font-weight:700;font-size:15px;border-top:2px solid #f9a825}
-/* UPLOAD ZONE */
-.upzone{border:2px dashed rgba(249,168,37,.5);border-radius:12px;padding:32px 20px;text-align:center;background:rgba(249,168,37,.04);cursor:pointer;margin-bottom:10px;transition:all .2s}
-.upzone:hover{background:rgba(249,168,37,.1);border-color:#f9a825}
-.upzone input{display:none}
-#preview-img{width:100%;max-height:280px;object-fit:contain;border-radius:8px;background:#0f3460;display:none;margin-bottom:8px}
-.chg-btn{display:none;width:100%;padding:8px;background:transparent;border:1px solid rgba(249,168,37,.4);border-radius:8px;color:#f9a825;font-size:12px;font-weight:700;cursor:pointer;margin-bottom:10px;text-align:center}
-.vtbl{width:100%;border-collapse:collapse;font-size:11px}
-.vtbl th{background:#0f3460;color:#8899bb;font-size:9px;letter-spacing:1px;padding:5px;text-align:center}
-.vtbl td{padding:5px 4px;border-bottom:1px solid rgba(255,255,255,.06);text-align:center}
-.snipbox{background:#0f3460;border-radius:8px;overflow:hidden;margin-top:8px;display:none}
-.sniplbl{font-size:10px;color:#f9a825;padding:5px 8px;background:rgba(0,0,0,.4);letter-spacing:1px;text-transform:uppercase}
-.snipbox canvas{width:100%;display:block}
-.abox{background:#0f3460;border-radius:8px;padding:10px;font-size:12px;color:#8899bb;line-height:1.7;margin-top:8px}
-.status{text-align:center;font-size:12px;padding:10px;border-radius:8px;margin-top:8px;display:none}
-.stok{background:rgba(0,230,118,.1);color:#00e676;border:1px solid rgba(0,230,118,.3)}
-.sterr{background:rgba(255,82,82,.1);color:#ff5252;border:1px solid rgba(255,82,82,.3)}
-.stwarn{background:rgba(249,168,37,.1);color:#f9a825;border:1px solid rgba(249,168,37,.3)}
-.shtab{display:flex;gap:6px;margin-bottom:10px}
-.shbtn{flex:1;padding:9px 4px;background:#243352;border:1.5px solid rgba(255,255,255,.08);border-radius:8px;text-align:center;font-size:12px;font-weight:700;color:#8899bb;cursor:pointer}
-.shbtn.act{background:rgba(230,92,0,.2);border-color:#e65c00;color:#fff}
-.payrow{display:flex;gap:8px;align-items:center;background:#243352;border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:8px;margin-bottom:6px}
-.payrow input{margin:0;flex:1}
-.exptbl{width:100%;border-collapse:collapse}
-.exptbl th{background:#0f3460;color:#8899bb;font-size:10px;padding:6px 4px;letter-spacing:1px}
-.exptbl td{padding:4px 3px;border-bottom:1px solid rgba(255,255,255,.06)}
-.exptbl tfoot td{padding:7px 4px;color:#f9a825;font-weight:700;border-top:2px solid #f9a825}
-.os-box{border-radius:10px;padding:14px;text-align:center;margin-bottom:12px}
-.spinner{width:18px;height:18px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;display:inline-block}
-@keyframes sp{to{transform:rotate(360deg)}}
-::-webkit-scrollbar{width:3px;height:3px}
-::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:2px}
+  :root { --bg:#0f172a; --card:#1e293b; --accent:#22c55e; --text:#f1f5f9; --muted:#94a3b8; --border:#334155; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; }
+  body {
+    margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    background: radial-gradient(circle at 50% 0%, #1e293b 0%, #0f172a 60%);
+    color:var(--text); min-height:100vh;
+    display:flex; flex-direction:column; align-items:center;
+    padding: max(32px, env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+  }
+  .brand { text-align:center; margin-bottom:36px; }
+  .brand img { width:88px; height:88px; border-radius:22px; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+  .brand h1 { font-size:20px; margin:14px 0 2px; font-weight:700; }
+  .brand p { font-size:13px; color:var(--muted); margin:0; }
+
+  .grid {
+    display:grid; grid-template-columns:repeat(3, 1fr); gap:20px;
+    width:100%; max-width:460px;
+  }
+  @media (max-width:420px) { .grid { grid-template-columns:repeat(3, 1fr); gap:14px; } }
+
+  .app-tile {
+    display:flex; flex-direction:column; align-items:center; gap:8px;
+    text-decoration:none; color:var(--text);
+    -webkit-user-select:none; user-select:none;
+  }
+  .icon {
+    width:100%; aspect-ratio:1; border-radius:22%;
+    background:linear-gradient(160deg, #263349, #16202f);
+    border:1px solid var(--border);
+    display:flex; align-items:center; justify-content:center;
+    font-size:34px;
+    box-shadow:0 6px 16px rgba(0,0,0,.35);
+    transition:transform .12s ease;
+  }
+  .app-tile:active .icon { transform:scale(0.92); }
+  .icon img { width:56%; height:56%; object-fit:contain; border-radius:50%; }
+  .label { font-size:12.5px; text-align:center; line-height:1.25; color:var(--text); font-weight:500; }
+
+  .footer { margin-top:auto; padding-top:40px; text-align:center; }
+  .footer .small { font-size:11px; color:var(--muted); }
 </style>
 </head>
 <body>
 
-<div class="topbar">
-  <div>
-    <div class="logo">Powerfill <span>Encoder</span></div>
-    <div class="logo-sub">Shift Report System v5.3 — live recalc</div>
-  </div>
-  <div class="bdgs">
-    <div class="bdg" id="bdg-date">--</div>
-    <div class="bdg" id="bdg-shift">AM</div>
-    <button class="gear" onclick="goMod('settings')">&#9881;</button>
-  </div>
-</div>
-
-<div class="mainnav">
-  <div class="mnav act" data-mod="shift" onclick="goMod('shift')">&#9981; Shift</div>
-  <div class="mnav" data-mod="settings" onclick="goMod('settings')">&#9881; Settings</div>
-</div>
-
-<!-- SHIFT MODULE -->
-<div class="mod act" id="mod-shift">
-  <div class="subtabs">
-    <div class="stab act" data-tab="photo" onclick="goTab('photo')">Photo</div>
-    <div class="stab" data-tab="header" onclick="goTab('header')">Header</div>
-    <div class="stab" data-tab="pump1" onclick="goTab('pump1')">Pump 1</div>
-    <div class="stab" data-tab="pump2" onclick="goTab('pump2')">Pump 2</div>
-    <div class="stab" data-tab="cash" onclick="goTab('cash')">Cash</div>
-    <div class="stab" data-tab="expenses" onclick="goTab('expenses')">Expenses</div>
-    <div class="stab" data-tab="ar" onclick="goTab('ar')">AR/Pay</div>
-    <div class="stab" data-tab="summary" onclick="goTab('summary')">Summary</div>
-    <div class="stab" data-tab="submit" onclick="goTab('submit')">Submit</div>
+  <div class="brand">
+    <img src="logo.png" alt="A's Fuel">
+    <h1>A's Fuel</h1>
+    <p>GS Operations</p>
   </div>
 
-  <!-- PHOTO TAB -->
-  <div class="pnl act" id="pnl-photo">
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Upload Shift Report Photo</div>
-      <div id="upzone" class="upzone">
-        <label style="display:block;width:100%;cursor:pointer;position:relative">
-          <input type="file" id="photo-input" accept="image/*"
-            style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:5">
-          <div style="font-size:40px;pointer-events:none">&#128247;</div>
-          <div style="color:#8899bb;font-size:13px;margin-top:8px;pointer-events:none">
-            Tap to <strong style="color:#f0f4ff">capture or upload</strong> photo
-          </div>
-        </label>
-      </div>
-      <img id="preview-img" alt="shift report">
-      <button id="chg-btn" style="display:none;width:100%;padding:8px;background:transparent;border:1px solid rgba(249,168,37,.4);border-radius:8px;color:#f9a825;font-size:12px;font-weight:700;cursor:pointer;margin-bottom:8px"
-        onclick="G('photo-input').click()">&#128247; Change Photo</button>
-    </div>
-    <button class="btnmain" id="ai-btn" onclick="runAI()" disabled>
-      <span id="ai-lbl">&#129302; Read with AI</span>
-    </button>
-    <!-- AI results — hidden until AI runs -->
-    <div id="ai-results" style="display:none">
-      <div class="card">
-        <div class="ct"><span class="dot"></span>Pump Meters — AI Read Values</div>
-        <div style="overflow-x:auto" id="hose-tbl-wrap"></div>
-        <div class="snipbox" id="snip-p1"><div class="sniplbl">&#128247; Pump 1 crop — compare with values above</div><canvas id="cv-p1"></canvas></div>
-        <div class="snipbox" id="snip-p2"><div class="sniplbl">&#128247; Pump 2 crop — compare with values above</div><canvas id="cv-p2"></canvas></div>
-      </div>
-      <div class="card">
-        <div class="ct"><span class="dot"></span>Cash &amp; Denominations</div>
-        <div id="cash-tbl-wrap"></div>
-        <div class="snipbox" id="snip-cash"><div class="sniplbl">&#128247; Cash section crop — compare with values above</div><canvas id="cv-cash"></canvas></div>
-        <div class="abox" id="ai-analysis"></div>
-      </div>
-      <button class="btnmain btng" id="apply-btn" onclick="applyAI()">&#10003; Apply All Data to Form</button>
-    </div>
+  <div class="grid">
+    <a class="app-tile" href="roster-admin.html">
+      <div class="icon"><img src="logo.png" alt=""></div>
+      <div class="label">Roster</div>
+    </a>
+    <a class="app-tile" href="timesheet-admin.html">
+      <div class="icon"><img src="logo.png" alt=""></div>
+      <div class="label">Timesheet<br>Admin</div>
+    </a>
+    <a class="app-tile" href="timesheet-clock.html">
+      <div class="icon"><img src="logo.png" alt=""></div>
+      <div class="label">Clock<br>In / Out</div>
+    </a>
+    <a class="app-tile" href="sales-admin.html">
+      <div class="icon"><img src="logo.png" alt=""></div>
+      <div class="label">Sales</div>
+    </a>
+    <a class="app-tile" href="sales-clock.html">
+      <div class="icon"><img src="logo.png" alt=""></div>
+      <div class="label">Sales<br>On Shift</div>
+    </a>
+    <a class="app-tile" href="enroll.html">
+      <div class="icon"><img src="logo.png" alt=""></div>
+      <div class="label">Enroll</div>
+    </a>
+    <a class="app-tile" href="reports.html">
+      <div class="icon"><img src="logo.png" alt=""></div>
+      <div class="label">Reports</div>
+    </a>
+    <a class="app-tile" href="https://emsunnyjr-art.github.io/roster-hr/" target="_blank" rel="noopener">
+      <div class="icon"><img src="logo.png" alt=""></div>
+      <div class="label">Roster HR<br><span style="font-size:10px; opacity:0.7;">(external)</span></div>
+    </a>
+    <a class="app-tile" href="data-viewer.html">
+      <div class="icon"><img src="logo.png" alt=""></div>
+      <div class="label">Data<br>Viewer</div>
+    </a>
   </div>
 
-  <!-- HEADER TAB -->
-  <div class="pnl" id="pnl-header">
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Shift Info</div>
-      <div class="g2">
-        <div class="fg"><div class="fl">Date</div><input type="date" id="h-date" oninput="updateBadge()"></div>
-        <div class="fg"><div class="fl">Shift</div>
-          <div class="shtab">
-            <div class="shbtn act" onclick="setShift('AM',this)">AM</div>
-            <div class="shbtn" onclick="setShift('PM',this)">PM</div>
-            <div class="shbtn" onclick="setShift('GY',this)">GY</div>
-          </div>
-        </div>
-      </div>
-      <div class="fg"><div class="fl">Cashier / Supervisor</div><input type="text" id="h-cashier" placeholder="Name"></div>
-      <div class="fg"><div class="fl">P/A Pump Attendant</div><input type="text" id="h-pa" placeholder="Name"></div>
-    </div>
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Price Per Liter (&#8369;)</div>
-      <div class="g3">
-        <div class="fg"><div class="fl cu">Unleaded</div><input type="number" id="price-U" step="0.01" placeholder="0.00" oninput="onPriceChange()"></div>
-        <div class="fg"><div class="fl cp">Premium</div><input type="number" id="price-P" step="0.01" placeholder="0.00" oninput="onPriceChange()"></div>
-        <div class="fg"><div class="fl cd">Diesel</div><input type="number" id="price-D" step="0.01" placeholder="0.00" oninput="onPriceChange()"></div>
-      </div>
-    </div>
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Dipstick (liters)</div>
-      <table class="ptbl">
-        <thead><tr><th class="lft">Product</th><th>Before</th><th>Delivery</th><th>After</th></tr></thead>
-        <tbody>
-          <tr><td class="lft cu" style="font-weight:700">Unleaded</td><td><input type="number" id="dip-U-bef"></td><td><input type="number" id="dip-U-del"></td><td><input type="number" id="dip-U-aft"></td></tr>
-          <tr><td class="lft cp" style="font-weight:700">Premium</td><td><input type="number" id="dip-P-bef"></td><td><input type="number" id="dip-P-del"></td><td><input type="number" id="dip-P-aft"></td></tr>
-          <tr><td class="lft cd" style="font-weight:700">Diesel</td><td><input type="number" id="dip-D-bef"></td><td><input type="number" id="dip-D-del"></td><td><input type="number" id="dip-D-aft"></td></tr>
-        </tbody>
-      </table>
-    </div>
+  <div class="footer">
+    <div class="small">Tip: use your browser's "Add to Home Screen" on this page for a one-tap app icon.</div>
+    <div class="small" style="margin-top:8px; user-select:all;">https://emsunnyjr-art.github.io/gs-timesheet/index.html</div>
   </div>
-
-  <!-- PUMP 1 -->
-  <div class="pnl" id="pnl-pump1">
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Pump 1 Meter Readings</div>
-      <div style="overflow-x:auto"><table class="ptbl" style="min-width:680px;table-layout:fixed" id="tbl-p1">
-        <colgroup>
-          <col style="width:58px"><col style="width:110px"><col style="width:110px">
-          <col style="width:110px"><col style="width:110px">
-          <col style="width:74px"><col style="width:84px"><col style="width:54px">
-        </colgroup>
-        <thead><tr>
-          <th class="lft">Prod</th><th>Beg Liter</th><th>Beg Sales</th>
-          <th>End Liter</th><th>End Sales</th>
-          <th style="background:rgba(249,168,37,.15)">Shift L</th>
-          <th style="background:rgba(249,168,37,.15)">Shift &#8369;</th>
-          <th></th>
-        </tr></thead>
-        <tbody id="p1-body"></tbody>
-        <tfoot><tr class="tfr"><td>TOTAL</td><td colspan="4"></td><td id="p1-tsl">0 L</td><td id="p1-tss">&#8369;0</td><td></td></tr></tfoot>
-      </table></div>
-      <button class="btns" style="margin-top:8px" onclick="addHose(1)">+ Add Hose Row</button>
-    </div>
-    <div class="sg">
-      <div class="sc"><div class="sl">Pump 1 Liters</div><div class="sv gld" id="p1-sl">0 L</div></div>
-      <div class="sc"><div class="sl">Pump 1 Sales</div><div class="sv gld" id="p1-ss">&#8369;0</div></div>
-    </div>
-  </div>
-
-  <!-- PUMP 2 -->
-  <div class="pnl" id="pnl-pump2">
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Pump 2 Meter Readings</div>
-      <div style="overflow-x:auto"><table class="ptbl" style="min-width:680px;table-layout:fixed" id="tbl-p2">
-        <colgroup>
-          <col style="width:58px"><col style="width:110px"><col style="width:110px">
-          <col style="width:110px"><col style="width:110px">
-          <col style="width:74px"><col style="width:84px"><col style="width:54px">
-        </colgroup>
-        <thead><tr>
-          <th class="lft">Prod</th><th>Beg Liter</th><th>Beg Sales</th>
-          <th>End Liter</th><th>End Sales</th>
-          <th style="background:rgba(249,168,37,.15)">Shift L</th>
-          <th style="background:rgba(249,168,37,.15)">Shift &#8369;</th>
-          <th></th>
-        </tr></thead>
-        <tbody id="p2-body"></tbody>
-        <tfoot><tr class="tfr"><td>TOTAL</td><td colspan="4"></td><td id="p2-tsl">0 L</td><td id="p2-tss">&#8369;0</td><td></td></tr></tfoot>
-      </table></div>
-      <button class="btns" style="margin-top:8px" onclick="addHose(2)">+ Add Hose Row</button>
-    </div>
-    <div class="sg">
-      <div class="sc"><div class="sl">Pump 2 Liters</div><div class="sv gld" id="p2-sl">0 L</div></div>
-      <div class="sc"><div class="sl">Pump 2 Sales</div><div class="sv gld" id="p2-ss">&#8369;0</div></div>
-    </div>
-    <div class="card">
-      <div class="ct"><span class="dot"></span>All Pumps Combined</div>
-      <div class="sg3">
-        <div class="sc"><div class="sl">Total Liters</div><div class="sv gld" id="tot-l">0 L</div></div>
-        <div class="sc"><div class="sl">Total Sales</div><div class="sv gld" id="tot-s">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Unleaded L</div><div class="sv cu" id="tot-ul">0 L</div></div>
-        <div class="sc"><div class="sl">Premium L</div><div class="sv cp" id="tot-pl">0 L</div></div>
-        <div class="sc"><div class="sl">Diesel L</div><div class="sv cd" id="tot-dl">0 L</div></div>
-      </div>
-    </div>
-    <div id="flag-sec"></div>
-  </div>
-
-  <!-- CASH -->
-  <div class="pnl" id="pnl-cash">
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Cash Summary</div>
-      <div class="fg"><div class="fl">Cash Sales (from pumps)</div><input type="text" id="cash-sales" readonly></div>
-      <div class="fg"><div class="fl">Cash Remit</div><input type="number" id="cash-remit" placeholder="0.00" oninput="calcCash()"></div>
-      <div class="fg"><div class="fl">GCash Amount</div><input type="number" id="gcash-amt" placeholder="0.00" oninput="calcCash()"></div>
-      <div class="fg"><div class="fl">GCash Ref #</div><input type="text" id="gcash-ref" placeholder="Reference number"></div>
-    </div>
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Denomination Count</div>
-      <table class="dtbl">
-        <thead><tr><th style="text-align:left;padding:6px">Bill</th><th style="text-align:center;padding:6px">Count</th><th style="text-align:right;padding:6px">= Total</th></tr></thead>
-        <tbody id="denom-body"></tbody>
-        <tfoot><tr class="dtf"><td colspan="2">CASH ON HAND</td><td style="text-align:right;font-size:16px" id="cash-onhand">&#8369;0</td></tr></tfoot>
-      </table>
-    </div>
-    <div class="sg">
-      <div class="sc"><div class="sl">Cash Sales</div><div class="sv gld" id="s-cs">&#8369;0</div></div>
-      <div class="sc"><div class="sl">Cash on Hand</div><div class="sv gld" id="s-hand">&#8369;0</div></div>
-      <div class="sc"><div class="sl">Cash Remit</div><div class="sv blu" id="s-remit">&#8369;0</div></div>
-      <div class="sc" style="grid-column:span 2"><div class="sl">Over / Short (Remit - Sales)</div><div class="sv" id="s-os">&#8369;0</div></div>
-    </div>
-    <div class="os-box" id="os-box" style="background:rgba(79,195,247,.08);border:1.5px solid rgba(79,195,247,.3)">
-      <div class="sv blu" style="font-size:28px" id="os-amt">&#8369;0.00</div>
-      <div style="font-size:11px;letter-spacing:2px;margin-top:4px;color:#8899bb" id="os-lbl">EVEN</div>
-      <div style="font-size:11px;color:#8899bb;margin-top:4px" id="os-formula"></div>
-    </div>
-    <div id="os-reason-box" style="display:none" class="card">
-      <div style="color:#ff5252;font-size:12px;font-weight:700;margin-bottom:8px">&#9888; Over/Short exceeds &#8369;500 - explanation required</div>
-      <div class="fg"><div class="fl">Reason</div><textarea id="os-reason" rows="2" placeholder="Explain..."></textarea></div>
-    </div>
-  </div>
-
-  <!-- EXPENSES -->
-  <div class="pnl" id="pnl-expenses">
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Expenses / Takeaways</div>
-      <div style="overflow-x:auto"><table class="exptbl">
-        <thead><tr><th style="width:28px">#</th><th>Amount (&#8369;)</th><th>Details</th><th>Signature</th></tr></thead>
-        <tbody id="exp-body"></tbody>
-        <tfoot><tr><td></td><td id="exp-total" style="color:#f9a825;font-weight:700;font-size:14px;padding:7px 3px">&#8369;0</td><td colspan="2" style="font-size:11px;color:#8899bb;padding:7px 3px">Total Expenses</td></tr></tfoot>
-      </table></div>
-      <div style="font-size:11px;color:#8899bb;margin-top:10px;line-height:1.7">Expenses explain the Hand vs Remit gap. They do <strong style="color:#ff5252">NOT</strong> affect Over/Short.</div>
-    </div>
-  </div>
-
-  <!-- AR/PAY -->
-  <div class="pnl" id="pnl-ar">
-    <div class="sechdr">Collectibles / AR</div>
-    <div id="ar-rows"></div>
-    <button class="btns" onclick="addAR()">+ Add Collectible</button>
-    <div class="sg" style="margin-top:8px">
-      <div class="sc"><div class="sl">Total Collectibles</div><div class="sv blu" id="ar-total">&#8369;0</div></div>
-    </div>
-    <div class="sechdr">Payables / Withdrawals</div>
-    <div id="pay-rows"></div>
-    <button class="btns" onclick="addPay()">+ Add Payable</button>
-    <div class="sg" style="margin-top:8px">
-      <div class="sc"><div class="sl">Total Payables</div><div class="sv red" id="pay-total">&#8369;0</div></div>
-      <div class="sc"><div class="sl">Fuel Loans</div><input type="number" id="fuel-loans" placeholder="0.00" style="margin-top:4px"></div>
-    </div>
-  </div>
-
-  <!-- SUMMARY -->
-  <div class="pnl" id="pnl-summary">
-    <div class="sg">
-      <div class="sc"><div class="sl">Station</div><div class="sv blu" id="sum-stn">Powerfill</div></div>
-      <div class="sc"><div class="sl">Shift</div><div class="sv" id="sum-shift">AM</div></div>
-    </div>
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Fuel by Product</div>
-      <div class="sg3">
-        <div class="sc"><div class="sl">Unleaded L</div><div class="sv cu" id="sum-ul">0 L</div></div>
-        <div class="sc"><div class="sl">Premium L</div><div class="sv cp" id="sum-pl">0 L</div></div>
-        <div class="sc"><div class="sl">Diesel L</div><div class="sv cd" id="sum-dl">0 L</div></div>
-        <div class="sc"><div class="sl">Unleaded &#8369;</div><div class="sv cu" id="sum-us">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Premium &#8369;</div><div class="sv cp" id="sum-ps">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Diesel &#8369;</div><div class="sv cd" id="sum-ds">&#8369;0</div></div>
-      </div>
-    </div>
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Pump &amp; Cash</div>
-      <div class="sg">
-        <div class="sc"><div class="sl">Pump 1</div><div class="sv gld" id="sum-p1">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Pump 2</div><div class="sv gld" id="sum-p2">&#8369;0</div></div>
-        <div class="sc" style="grid-column:span 2"><div class="sl">Total Sales</div><div class="sv gld" style="font-size:24px" id="sum-tot">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Cash Remit</div><div class="sv blu" id="sum-remit">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Cash On Hand</div><div class="sv" id="sum-hand">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Expenses</div><div class="sv red" id="sum-exp">&#8369;0</div></div>
-        <div class="sc" style="grid-column:span 2"><div class="sl">Over / Short</div><div class="sv" style="font-size:22px" id="sum-os">&#8369;0 EVEN</div></div>
-      </div>
-    </div>
-    <div style="font-size:11px;color:#8899bb;line-height:1.9;background:#243352;border-radius:8px;padding:10px" id="sum-note"></div>
-  </div>
-
-  <!-- SUBMIT -->
-  <div class="pnl" id="pnl-submit">
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Shift Summary</div>
-      <div class="sg">
-        <div class="sc"><div class="sl">Date</div><div class="sv" id="sub-date">--</div></div>
-        <div class="sc"><div class="sl">Shift</div><div class="sv" id="sub-shift">--</div></div>
-        <div class="sc"><div class="sl">Pump 1</div><div class="sv gld" id="sub-p1">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Pump 2</div><div class="sv gld" id="sub-p2">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Total Sales</div><div class="sv gld" id="sub-tot">&#8369;0</div></div>
-        <div class="sc"><div class="sl">On Hand</div><div class="sv" id="sub-hand">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Remit</div><div class="sv blu" id="sub-remit">&#8369;0</div></div>
-        <div class="sc"><div class="sl">Over/Short</div><div class="sv" id="sub-os">&#8369;0</div></div>
-      </div>
-    </div>
-    <div id="warn-box" class="card" style="display:none;border-color:rgba(255,82,82,.3)">
-      <div class="ct" style="color:#ff5252"><span class="dot" style="background:#ff5252"></span>Warnings</div>
-      <div id="warn-body" style="font-size:12px;color:#ff5252;line-height:2"></div>
-    </div>
-    <button class="btnmain" id="sub-btn" onclick="doSubmit()">&#128640; Submit to Google Sheets</button>
-    <div class="status" id="sub-status"></div>
-    <div class="card" style="margin-top:14px">
-      <div class="ct"><span class="dot" style="background:#8899bb"></span>No shift at this station?</div>
-      <div style="font-size:12px;color:#8899bb;line-height:1.6;margin-bottom:10px">If this station did not operate the Date / Shift set on the Header tab, tell the pool monitor. Its stock is carried over from its last closing dip and the combined report is released.</div>
-      <button class="btnmain" id="closed-btn" style="background:#2a3a5c" onclick="doClosed()">&#128683; Station closed this shift</button>
-      <div class="status" id="closed-status"></div>
-    </div>
-  </div>
-</div><!-- /mod-shift -->
-
-<!-- SETTINGS MODULE -->
-<div class="mod" id="mod-settings">
-  <div style="padding:14px;max-width:600px;margin:0 auto">
-    <div class="card">
-      <div class="ct"><span class="dot"></span>API &amp; Integration</div>
-      <div class="fg"><div class="fl">Anthropic API Key</div><input type="password" id="set-key" placeholder="sk-ant-api03-..."></div>
-      <div class="fg"><div class="fl">Google Sheets Apps Script URL</div><input type="url" id="set-url" placeholder="https://script.google.com/macros/s/.../exec"></div>
-      <div class="fg"><div class="fl">Pool Monitor URL (combined stock report)</div><input type="url" id="set-pool" placeholder="https://script.google.com/macros/s/.../exec"></div>
-    </div>
-    <div class="card">
-      <div class="ct"><span class="dot"></span>Station</div>
-      <div class="fg"><div class="fl">Station Name (exact spelling, e.g. GS1 / GS2 / GS5 &mdash; different on every phone)</div><input type="text" id="set-station" placeholder="GS1"></div>
-    </div>
-    <button class="btnmain" onclick="saveSettings()">&#128190; Save Settings</button>
-    <div class="status" id="set-status"></div>
-    <div style="height:1px;background:rgba(255,255,255,.08);margin:12px 0"></div>
-    <button class="btns" style="color:#ff5252;border-color:rgba(255,82,82,.3)" onclick="clearAll()">&#128465; Clear All Shift Data</button>
-  </div>
-</div>
 
 <script>
-// ── STATE ──────────────────────────────────────────────────
-var SHIFT = 'AM';
-var photob64 = null, photomime = 'image/jpeg';
-var aiJson = null;
-var rowCtr = 0, payCtr = 0, arCtr = 0;
-var cropImg = null;
-var BILLS = [1000,500,100,50,20,10,5,1];
-var PCOL = {U:'#00e676',P:'#ff5252',D:'#f9a825'};
-
-// ── INIT ──────────────────────────────────────────────────
-window.onload = function() {
-  loadSettings();
-  buildDenomTable();
-  initExpenses();
-  [1,2].forEach(function(p){
-    addHose(p,{prod:'U'}); addHose(p,{prod:'U'});
-    addHose(p,{prod:'P'}); addHose(p,{prod:'D'});
-  });
-  addPay(); addAR();
-  var d = new Date();
-  G('h-date').value = d.toISOString().split('T')[0];
-  updateBadge();
-  recalcAll();
-  // Photo input — simple direct change handler
-  G('photo-input').onchange = function() {
-    if(this.files && this.files[0]) {
-      loadPhoto(this.files[0]);
-    }
-  };
-};
-
-// ── HELPERS ───────────────────────────────────────────────
-function G(id){ return document.getElementById(id); }
-function fN(n,d){ d=d===undefined?2:d; return isNaN(n)?'0':Number(n).toLocaleString('en-PH',{minimumFractionDigits:d,maximumFractionDigits:d}); }
-function fP(n){ return '\u20b1'+fN(n,2); }
-function fL(n){ return fN(n,2)+' L'; }
-function price(p){ return parseFloat(G('price-'+p).value)||0; }
-function rawV(inp){
-  if(!inp) return 0;
-  // Strip everything except digits, decimal point, minus sign
-  var s = (inp.value||'').toString().replace(/[^0-9.\-]/g,'');
-  var v = parseFloat(s);
-  return isNaN(v) ? 0 : v;
-}
-function fmtM(inp){
-  var v = rawV(inp);
-  inp.dataset.raw = v;
-  inp.value = v ? fN(v,2) : '';
-}
-function focM(inp){
-  // Always strip commas so mobile keyboard edits plain number
-  inp.value = (inp.value||'').toString().replace(/,/g,'');
-  inp.dataset.raw = rawV(inp);
-}
-function showSt(id,msg,cls){ var e=G(id); if(!e)return; e.textContent=msg; e.className='status '+cls; e.style.display='block'; setTimeout(function(){e.style.display='none';},4000); }
-
-// ── NAV ───────────────────────────────────────────────────
-function goMod(id){
-  document.querySelectorAll('.mod').forEach(function(m){m.classList.remove('act');});
-  document.querySelectorAll('.mnav').forEach(function(n){n.classList.remove('act');});
-  G('mod-'+id).classList.add('act');
-  // highlight correct mnav by data-mod or text
-  document.querySelectorAll('.mnav').forEach(function(n){
-    if((n.dataset.mod||'')===id) n.classList.add('act');
-  });
-  recalcAll();
-}
-
-function goTab(tab){
-  document.querySelectorAll('#mod-shift .pnl').forEach(function(p){p.classList.remove('act');});
-  document.querySelectorAll('.stab').forEach(function(s){s.classList.remove('act');});
-  var pnl=G('pnl-'+tab); if(pnl) pnl.classList.add('act');
-  // highlight matching stab by exact data-tab
-  document.querySelectorAll('.stab').forEach(function(s){
-    if(s.dataset.tab===tab) s.classList.add('act');
-  });
-  recalcAll();
-}
-
-// ── SETTINGS ─────────────────────────────────────────────
-function saveSettings(){
-  var k=G('set-key').value.trim(), u=G('set-url').value.trim(), s=G('set-station').value.trim();
-  if(k) localStorage.setItem('pf_key',k);
-  if(u) localStorage.setItem('pf_url',u);
-  localStorage.setItem('pf_pool',G('set-pool').value.trim());
-  localStorage.setItem('pf_stn',s);
-  showSt('set-status','Saved!','status stok');
-}
-function loadSettings(){
-  G('set-key').value = localStorage.getItem('pf_key')||'';
-  G('set-url').value = localStorage.getItem('pf_url')||'';
-  G('set-pool').value = localStorage.getItem('pf_pool')||'';
-  G('set-station').value = localStorage.getItem('pf_stn')||'';
-}
-function clearAll(){
-  if(!confirm('Clear all shift data?')) return;
-  document.querySelectorAll('input:not([id^=set-]),textarea:not([id^=set-])').forEach(function(i){i.value='';delete i.dataset.raw;});
-  photob64=null; aiJson=null; cropImg=null;
-  G('preview-img').style.display='none'; G('preview-img').src='';
-  G('upzone').style.display='block';
-  G('chg-btn').style.display='none';
-  G('photo-input').value='';
-  G('ai-btn').disabled=true; G('ai-results').style.display='none';
-  recalcAll(); showSt('set-status','Cleared','status stwarn');
-}
-function setShift(s,btn){
-  SHIFT=s;
-  document.querySelectorAll('.shbtn').forEach(function(b){b.classList.remove('act');});
-  btn.classList.add('act');
-  G('bdg-shift').textContent=s;
-  recalcAll();
-}
-function updateBadge(){
-  var d=G('h-date').value;
-  G('bdg-date').textContent=d?d.split('-').slice(1).join('/'):'--';
-}
-
-// ── PHOTO UPLOAD ─────────────────────────────────────────
-function loadPhoto(file){
-  var reader = new FileReader();
-  reader.onload = function(ev){
-    var dataUrl = ev.target.result;
-    var img = G('preview-img');
-    img.src = dataUrl;
-    img.style.cssText = 'width:100%;max-height:280px;object-fit:contain;border-radius:8px;background:#0f3460;display:block;margin-bottom:8px';
-    G('upzone').style.display = 'none';
-    G('chg-btn').style.display = 'block';
-    photob64 = dataUrl.split(',')[1];
-    photomime = file.type || 'image/jpeg';
-    cropImg = new Image();
-    cropImg.src = dataUrl;
-    G('ai-btn').disabled = false;
-    G('ai-results').style.display = 'none';
-  };
-  reader.onerror = function(){ alert('Could not read file.'); };
-  reader.readAsDataURL(file);
-  // Reset so same file can be picked again
-  G('photo-input').value = '';
-}
-
-// ── DENOM TABLE ───────────────────────────────────────────
-function buildDenomTable(){
-  var tb = G('denom-body');
-  BILLS.forEach(function(b){
-    var tr = document.createElement('tr');
-    tr.innerHTML = '<td class="gld">\u20b1'+fN(b,0)+'</td>'
-      +'<td style="text-align:center"><input type="number" min="0" class="denom" data-bill="'+b+'" placeholder="0" oninput="calcCash()"></td>'
-      +'<td style="text-align:right;color:#8899bb" id="dt-'+b+'">\u20b10</td>';
-    tb.appendChild(tr);
-  });
-}
-
-// ── HOSE ROWS ────────────────────────────────────────────
-function addHose(pump, data){
-  data = data||{};
-  var tbody = G('p'+pump+'-body');
-  var rid = 'r'+(++rowCtr);
-  var prod = data.prod||'U';
-  var tr = document.createElement('tr');
-
-  tr.innerHTML =
-    '<td style="text-align:left">'
-    +'<select class="psel" style="font-size:11px;padding:3px 18px 3px 4px;width:56px;color:'+PCOL[prod]+'">'
-    +'<option value="U"'+(prod=='U'?' selected':'')+'>U</option>'
-    +'<option value="P"'+(prod=='P'?' selected':'')+'>P</option>'
-    +'<option value="D"'+(prod=='D'?' selected':'')+'>D</option>'
-    +'</select></td>'
-    +'<td><input type="text" class="m-bl" style="width:100%" placeholder="0"></td>'
-    +'<td><input type="text" class="m-bs" style="width:100%" placeholder="0"></td>'
-    +'<td><input type="text" class="m-el" style="width:100%" placeholder="0"></td>'
-    +'<td><input type="text" class="m-es" style="width:100%" placeholder="0"></td>'
-    +'<td class="scc" id="sl-'+rid+'">0 L</td>'
-    +'<td class="scc" id="ss-'+rid+'">\u20b10</td>'
-    +'<td style="white-space:nowrap;padding:2px">'
-    +'<button class="undo-btn" title="Undo to AI value">&#8635;</button>'
-    +'<button style="background:none;border:none;color:#8899bb;cursor:pointer;font-size:13px;padding:0 3px" title="Remove row">&#10005;</button>'
-    +'</td>';
-
-  tbody.appendChild(tr);
-
-  // *** Set dataset AFTER innerHTML — Safari WebKit fix ***
-  tr.id = rid;
-  tr.dataset.pump = pump;
-  tr.dataset.prod = prod;
-  tr.dataset.sl = 0;
-  tr.dataset.ss = 0;
-
-  // Wire select AFTER append
-  var sel = tr.querySelector('.psel');
-  sel.addEventListener('change', function(){
-    tr.dataset.prod = sel.value;
-    sel.style.color = PCOL[sel.value]||'#f0f4ff';
-    recHose(rid, pump);
-  });
-
-  // Wire buttons AFTER append
-  var btns = tr.querySelectorAll('button');
-  btns[0].addEventListener('click', function(){ undoHose(rid, pump); });
-  btns[1].addEventListener('click', function(){ rmHose(rid, pump); });
-
-  // Wire meter inputs with addEventListener — most reliable on all mobile browsers
-  var fields = ['bl','bs','el','es'];
-  var vals   = [data.bl||0, data.bs||0, data.el||0, data.es||0];
-  fields.forEach(function(f, i){
-    var inp = tr.querySelector('.m-'+f);
-    if(!inp) return;
-    // Save original AI value for undo
-    inp.dataset.raw  = vals[i];
-    inp.dataset.orig = vals[i];
-    inp.value = vals[i] ? fN(vals[i], 2) : '';
-
-    // onfocus → strip commas so user edits plain number
-    inp.addEventListener('focus', function(){ focM(this); });
-    // onblur → reformat with commas
-    inp.addEventListener('blur',  function(){ fmtM(this); recHose(rid, pump); });
-    // ALL change events → immediate recalc
-    inp.addEventListener('input',  function(){ recHose(rid, pump); });
-    inp.addEventListener('change', function(){ recHose(rid, pump); });
-    inp.addEventListener('keyup',  function(){ recHose(rid, pump); });
-    inp.addEventListener('keydown',function(e){
-      // Recalc on every number/backspace/delete key
-      if(e.key==='Backspace'||e.key==='Delete'||!isNaN(e.key)||e.key==='.'){
-        setTimeout(function(){ recHose(rid, pump); }, 0);
-      }
-    });
-  });
-
-  recHose(rid, pump);
-  return rid;
-}
-
-function undoHose(rid, pump){
-  var tr = G(rid); if(!tr) return;
-  ['bl','bs','el','es'].forEach(function(f){
-    var inp = tr.querySelector('.m-'+f);
-    if(inp){
-      var orig = parseFloat(inp.dataset.orig)||0;
-      inp.dataset.raw = orig;
-      inp.value = orig ? fN(orig, 2) : '';
-    }
-  });
-  recHose(rid, pump);
-}
-
-function rmHose(rid, pump){
-  var t = G(rid); if(t) t.remove();
-  var w = G('wr-'+rid); if(w) w.remove();
-  recPump(pump);
-}
-
-function rmHose(rid,pump){ var t=G(rid); if(t)t.remove(); recPump(pump); }
-
-function onProd(sel,rid,pump){
-  var tr=G(rid); if(!tr)return;
-  tr.dataset.prod=sel.value;
-  sel.style.color=PCOL[sel.value]||'#f0f4ff';
-  recHose(rid,pump);
-}
-
-function recHose(rid,pump){
-  var tr=G(rid); if(!tr)return;
-  function g(c){ var i=tr.querySelector('.m-'+c); return i?rawV(i):0; }
-  var bl=g('bl'), bs=g('bs'), el=g('el'), es=g('es');
-  var prod=tr.dataset.prod, pr=price(prod);
-
-  // PURE STRAIGHT SUBTRACTION — end minus beginning, exactly like the physical form
-  var shL = el - bl;   // End Liter − Beg Liter
-  var shS = es - bs;   // End Sales − Beg Sales
-
-  // Flags — NEVER override, only warn
-  var negL     = shL < 0;
-  var negS     = shS < 0;
-  var bigS     = shS > 20000;
-  var mismatch = false;
-  if(pr>0 && shL>0 && shS>0){
-    var pct = Math.abs((shL*pr) - shS) / shS;
-    mismatch = pct > 0.05;
-  }
-
-  // Store for pump totals — use 0 if negative (bad digit, don't corrupt totals)
-  tr.dataset.sl = shL > 0 ? shL : 0;
-  tr.dataset.ss = shS > 0 ? shS : 0;
-
-  // Shift Liters cell
-  var slE = G('sl-'+rid);
-  if(slE){
-    slE.textContent  = negL ? '\u26a0 '+fN(shL,2)+' L' : fL(shL);
-    slE.className    = (negL||mismatch) ? 'flc' : 'scc';
-    slE.style.outline= negL     ? '2px solid #ff5252'
-                     : mismatch ? '2px solid #f9a825' : '';
-    slE.title = negL     ? 'END LITER < BEG LITER \u2014 digit misread. Correct End Liter \u2248 '+fN(bl+(pr>0&&shS>0?shS/pr:0),2)
-              : mismatch ? fN(shL,2)+' L \u00d7 \u20b1'+fN(pr,2)+' = '+fP(shL*pr)+' \u2260 sales '+fP(shS)
-              : fN(shL,2)+' L \u00d7 \u20b1'+fN(pr,2)+' = '+fP(shL*pr)+' \u2713';
-  }
-
-  // Shift Sales cell
-  var ssE = G('ss-'+rid);
-  if(ssE){
-    ssE.textContent  = negS ? '\u26a0 '+fN(shS,2) : fP(shS);
-    ssE.className    = (negS||bigS) ? 'flc' : 'scc';
-    ssE.style.outline= (negS||bigS) ? '2px solid #ff5252' : '';
-    ssE.title = negS ? 'END SALES < BEG SALES \u2014 digit misread'
-              : bigS ? 'Sales > \u20b120,000 \u2014 likely misread'
-              : fN(es,2)+' \u2212 '+fN(bs,2)+' = '+fP(shS)+' \u2713';
-  }
-
-  // Warning row below the hose row
-  var warnTr = G('wr-'+rid);
-  var msgs = [];
-  if(negL) msgs.push('\u26a0 End Liter '+fN(el,2)+' \u2212 Beg Liter '+fN(bl,2)+' = '+fN(shL,2)+' L'
-    +' \u2014 END < BEG, digit misread.'
-    +(pr>0&&shS>0 ? ' Correct End Liter \u2248 '+fN(bl+shS/pr,2)+' (Beg + Sales\u00f7Price)' : ''));
-  if(negS) msgs.push('\u26a0 End Sales '+fN(es,2)+' \u2212 Beg Sales '+fN(bs,2)+' = '+fN(shS,2)
-    +' \u2014 END < BEG, digit misread.');
-  if(mismatch&&!negL&&!negS) msgs.push('\u26a0 '+fN(shL,2)+' L \u00d7 \u20b1'+fN(pr,2)
-    +' = '+fP(shL*pr)+' vs Sales '+fP(shS)
-    +' ('+Math.round(Math.abs(shL*pr-shS)/shS*100)+'% off)'
-    +' \u2014 check digits. Expected End Liter \u2248 '+fN(bl+shS/pr,2));
-  if(bigS) msgs.push('\u26a0 Shift sales '+fP(shS)+' > \u20b120,000 \u2014 likely misread');
-
-  if(msgs.length){
-    if(!warnTr){
-      warnTr = document.createElement('tr');
-      warnTr.id = 'wr-'+rid;
-      warnTr.innerHTML = '<td colspan="8" class="warn-cell" id="wc-'+rid+'"></td>';
-      tr.parentNode.insertBefore(warnTr, tr.nextSibling);
-    }
-    G('wc-'+rid).innerHTML = msgs.join('<br>');
-  } else {
-    if(warnTr) warnTr.remove();
-  }
-
-  recPump(pump);
-}
-
-function recPump(pump){
-  // Only count actual data rows (have dataset.prod set), skip any rogue rows
-  var rows = document.querySelectorAll('#p'+pump+'-body tr[data-prod]');
-  var tL=0, tS=0;
-  rows.forEach(function(tr){ tL+=parseFloat(tr.dataset.sl||0); tS+=parseFloat(tr.dataset.ss||0); });
-  G('p'+pump+'-tsl').textContent=fL(tL); G('p'+pump+'-tss').textContent=fP(tS);
-  G('p'+pump+'-sl').textContent=fL(tL); G('p'+pump+'-ss').textContent=fP(tS);
-  recCombined();
-}
-
-function recCombined(){
-  var pr=getProdTotals(), p1=getPumpTotal(1), p2=getPumpTotal(2);
-  var tL=pr.U.l+pr.P.l+pr.D.l, tS=p1+p2;
-  G('tot-l').textContent=fL(tL); G('tot-s').textContent=fP(tS);
-  G('tot-ul').textContent=fL(pr.U.l); G('tot-pl').textContent=fL(pr.P.l); G('tot-dl').textContent=fL(pr.D.l);
-  // Flags
-  var flags=[];
-  [1,2].forEach(function(p){ document.querySelectorAll('#p'+p+'-body tr').forEach(function(tr){
-    if(parseFloat(tr.dataset.ss||0)>20000) flags.push('&#9888; '+tr.dataset.prod+' hose P'+p+': shift sales '+fP(parseFloat(tr.dataset.ss||0))+' looks too high — possible misread');
-  });});
-  G('flag-sec').innerHTML=flags.length?'<div class="card" style="border-color:rgba(255,82,82,.3)"><div class="ct" style="color:#ff5252"><span class="dot" style="background:#ff5252"></span>Flags</div>'+flags.map(function(f){return'<div style="font-size:12px;color:#ff5252;margin-bottom:4px">'+f+'</div>';}).join('')+'</div>':'';
-  G('cash-sales').value=fP(tS);
-  calcCash();
-}
-
-function onPriceChange(){
-  [1,2].forEach(function(p){ document.querySelectorAll('#p'+p+'-body tr').forEach(function(tr){ if(tr.id) recHose(tr.id,p); }); });
-}
-
-// ── CASH ──────────────────────────────────────────────────
-function calcCash(){
-  var hand=0;
-  document.querySelectorAll('.denom').forEach(function(inp){
-    var bill=parseInt(inp.dataset.bill), cnt=parseInt(inp.value)||0, tot=cnt*bill;
-    hand+=tot; var d=G('dt-'+bill); if(d) d.textContent=fP(tot);
-  });
-  var cs=parseFloat((G('cash-sales').value||'').replace(/[\u20b1,]/g,''))||0;
-  var remit=parseFloat(G('cash-remit').value)||0;
-  G('cash-onhand').textContent=fP(hand);
-  G('s-hand').textContent=fP(hand); G('s-cs').textContent=fP(cs); G('s-remit').textContent=fP(remit);
-  var os=remit-cs;
-  var osE=G('s-os'); osE.textContent=fP(Math.abs(os))+(Math.abs(os)<0.01?' EVEN':os>0?' OVER':' SHORT');
-  osE.className='sv '+(Math.abs(os)<0.01?'blu':os>0?'grn':'red');
-  var box=G('os-box');
-  var bc=Math.abs(os)<0.01?'rgba(79,195,247,.08)':os>0?'rgba(0,230,118,.08)':'rgba(255,82,82,.08)';
-  var brd=Math.abs(os)<0.01?'rgba(79,195,247,.3)':os>0?'rgba(0,230,118,.3)':'rgba(255,82,82,.3)';
-  box.style.background=bc; box.style.border='1.5px solid '+brd;
-  G('os-amt').textContent=fP(Math.abs(os));
-  G('os-amt').className='sv '+(Math.abs(os)<0.01?'blu':os>0?'grn':'red');
-  G('os-lbl').textContent=Math.abs(os)<0.01?'EVEN':os>0?'OVER':'SHORT';
-  G('os-formula').textContent='Remit '+fP(remit)+' \u2212 Sales '+fP(cs);
-  G('os-reason-box').style.display=Math.abs(os)>500?'block':'none';
-  recalcSummary();
-}
-
-// ── EXPENSES ─────────────────────────────────────────────
-function initExpenses(){
-  var tb=G('exp-body');
-  for(var i=1;i<=6;i++){
-    var tr=document.createElement('tr');
-    tr.innerHTML='<td style="text-align:center;color:#8899bb;font-size:11px">'+i+'</td>'
-      +'<td><input type="number" class="ea" placeholder="0.00" oninput="recExp()"></td>'
-      +'<td><input type="text" class="ed" placeholder="Details..."></td>'
-      +'<td><input type="text" class="es" placeholder="Signature"></td>';
-    tb.appendChild(tr);
-  }
-}
-function recExp(){
-  var t=0; document.querySelectorAll('.ea').forEach(function(e){t+=parseFloat(e.value)||0;});
-  G('exp-total').textContent=fP(t); recalcSummary();
-}
-function getExpTotal(){ var t=0; document.querySelectorAll('.ea').forEach(function(e){t+=parseFloat(e.value)||0;}); return t; }
-
-// ── AR / PAY ─────────────────────────────────────────────
-function addPay(data){
-  data=data||{}; var d=document.createElement('div'); d.className='payrow';
-  d.innerHTML='<span style="color:#8899bb;font-size:11px;min-width:14px">'+(++payCtr)+'</span>'
-    +'<input type="number" class="pa" placeholder="\u20b1 Amount" oninput="recPay()">'
-    +'<input type="text" class="pd" placeholder="Details" style="flex:2">'
-    +'<button style="background:none;border:none;color:#8899bb;cursor:pointer;font-size:14px" onclick="this.parentElement.remove();recPay()">&#10005;</button>';
-  G('pay-rows').appendChild(d);
-  if(data.amount) d.querySelector('.pa').value=data.amount;
-  if(data.details) d.querySelector('.pd').value=data.details;
-}
-function recPay(){ var t=0; document.querySelectorAll('.pa').forEach(function(e){t+=parseFloat(e.value)||0;}); G('pay-total').textContent=fP(t); recalcSummary(); }
-
-function addAR(data){
-  data=data||{}; var d=document.createElement('div'); d.className='payrow';
-  d.innerHTML='<span style="color:#8899bb;font-size:11px;min-width:14px">'+(++arCtr)+'</span>'
-    +'<input type="number" class="aa" placeholder="\u20b1 Amount" oninput="recAR()">'
-    +'<input type="text" class="ad" placeholder="Name / Details" style="flex:2">'
-    +'<button style="background:none;border:none;color:#8899bb;cursor:pointer;font-size:14px" onclick="this.parentElement.remove();recAR()">&#10005;</button>';
-  G('ar-rows').appendChild(d);
-  if(data.amount) d.querySelector('.aa').value=data.amount;
-  if(data.details) d.querySelector('.ad').value=data.details;
-}
-function recAR(){ var t=0; document.querySelectorAll('.aa').forEach(function(e){t+=parseFloat(e.value)||0;}); G('ar-total').textContent=fP(t); recalcSummary(); }
-
-// ── TOTALS ────────────────────────────────────────────────
-function getProdTotals(){
-  var p={U:{l:0,s:0},P:{l:0,s:0},D:{l:0,s:0}};
-  [1,2].forEach(function(pump){
-    document.querySelectorAll('#p'+pump+'-body tr[data-prod]').forEach(function(tr){
-      var prod=tr.dataset.prod; if(prod&&p[prod]){ p[prod].l+=parseFloat(tr.dataset.sl||0); p[prod].s+=parseFloat(tr.dataset.ss||0); }
-    });
-  });
-  return p;
-}
-function getPumpTotal(p){
-  var t=0;
-  document.querySelectorAll('#p'+p+'-body tr[data-prod]').forEach(function(tr){t+=parseFloat(tr.dataset.ss||0);});
-  return t;
-}
-
-function recalcAll(){ recPump(1); recPump(2); calcCash(); recExp(); recPay(); recAR(); recalcSummary(); }
-
-// ── SUMMARY ───────────────────────────────────────────────
-function recalcSummary(){
-  var pr=getProdTotals(), p1=getPumpTotal(1), p2=getPumpTotal(2), tot=p1+p2;
-  var remit=parseFloat(G('cash-remit').value)||0;
-  var hand=0; document.querySelectorAll('.denom').forEach(function(i){hand+=(parseInt(i.value)||0)*parseInt(i.dataset.bill);});
-  var os=remit-tot, exp=getExpTotal();
-  var osc=Math.abs(os)<0.01?'blu':os>0?'grn':'red';
-  var osl=Math.abs(os)<0.01?'EVEN':os>0?'OVER':'SHORT';
-  G('sum-stn').textContent=localStorage.getItem('pf_stn')||'Powerfill';
-  G('sum-shift').textContent=SHIFT;
-  G('sum-ul').textContent=fL(pr.U.l); G('sum-pl').textContent=fL(pr.P.l); G('sum-dl').textContent=fL(pr.D.l);
-  G('sum-us').textContent=fP(pr.U.s); G('sum-ps').textContent=fP(pr.P.s); G('sum-ds').textContent=fP(pr.D.s);
-  G('sum-p1').textContent=fP(p1); G('sum-p2').textContent=fP(p2); G('sum-tot').textContent=fP(tot);
-  G('sum-remit').textContent=fP(remit); G('sum-hand').textContent=fP(hand); G('sum-exp').textContent=fP(exp);
-  G('sum-os').textContent=fP(Math.abs(os))+' '+osl; G('sum-os').className='sv '+osc;
-  G('sum-note').textContent='O/S = Remit \u2212 Sales = '+fP(remit)+' \u2212 '+fP(tot)+' = '+fP(Math.abs(os))+' '+osl
-    +(Math.abs(hand-remit)>0.01?'\nHand vs Remit gap: '+fP(Math.abs(hand-remit))+(exp>0?' \u2014 expenses '+fP(exp)+' account for this.':''):'');
-  // Submit tab
-  G('sub-date').textContent=G('h-date').value||'--'; G('sub-shift').textContent=SHIFT;
-  G('sub-p1').textContent=fP(p1); G('sub-p2').textContent=fP(p2); G('sub-tot').textContent=fP(tot);
-  G('sub-hand').textContent=fP(hand); G('sub-remit').textContent=fP(remit);
-  G('sub-os').textContent=fP(Math.abs(os))+' '+osl; G('sub-os').className='sv '+osc;
-  // Warnings
-  var w=[];
-  if(!G('h-date').value) w.push('Date missing');
-  if(!G('h-cashier').value) w.push('Cashier name missing');
-  if(tot===0) w.push('No sales recorded');
-  if(remit===0) w.push('Cash remit not entered');
-  if(!localStorage.getItem('pf_url')&&!localStorage.getItem('pf_pool')) w.push('Google Sheets / Pool Monitor URL not set (Settings)');
-  if(localStorage.getItem('pf_pool')&&!(localStorage.getItem('pf_stn')||'').trim()) w.push('Station Name not set (Settings) — required for pool report');
-  if(w.length){ G('warn-box').style.display='block'; G('warn-body').innerHTML=w.map(function(x){return'&#9888; '+x;}).join('<br>'); }
-  else G('warn-box').style.display='none';
-}
-
-// ── AI ────────────────────────────────────────────────────
-async function runAI(){
-  var key=localStorage.getItem('pf_key')||'';
-  if(!key){ alert('Set your Anthropic API key in Settings first.'); goMod('settings'); return; }
-  if(!photob64){ alert('No photo loaded.'); return; }
-  G('ai-btn').innerHTML='<span class="spinner"></span> Reading...';
-  G('ai-btn').disabled=true;
-  G('ai-results').style.display='none';
-  try{
-    var resp=await fetch('https://api.anthropic.com/v1/messages',{
-      method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:8000,messages:[{role:'user',content:[
-        {type:'image',source:{type:'base64',media_type:photomime,data:photob64}},
-        {type:'text',text:buildPrompt()}
-      ]}]})
-    });
-    var data=await resp.json();
-    if(data.error){ alert('AI Error: '+data.error.message); return; }
-    var txt=data.content.map(function(b){return b.text||'';}).join('');
-    var clean=txt.replace(/```json|```/g,'').trim();
-    var json=JSON.parse(clean);
-    aiJson=json;
-    renderAI(json);
-    G('ai-results').style.display='block';
-  }catch(e){ alert('Error: '+e.message); }
-  finally{ G('ai-btn').innerHTML='&#129302; Re-read with AI'; G('ai-btn').disabled=false; }
-}
-
-function buildPrompt(){
-  return 'You are a SMART VERIFICATION AGENT reading a handwritten Philippine gas station shift report.\n'
-+'You READ, COMPUTE, VERIFY, and SELF-CORRECT before returning results. Never just copy numbers blindly.\n\n'
-+'STEP 1 READ - For every meter number (BEG LITER, END LITER, BEG SALES, END SALES):\n'
-+'- These are LARGE cumulative odometer numbers: exactly 6-8 digits like 589694.39 or 30270531.48\n'
-+'- Count the digits. If you get 9+, you added a phantom digit — re-read that number.\n'
-+'- Common misreads: 3 vs 9, 5 vs 6, 1 vs 7, 0 vs 6. When unsure, note it.\n\n'
-+'STEP 2 COMPUTE each hose:\n'
-+'  shift_liters = end_liter - beg_liter (positive, typically 0-300 L)\n'
-+'  shift_sales  = end_sales - beg_sales (positive, typically 500-15000 pesos, NEVER millions)\n'
-+'  computed_sales = shift_liters x price_per_liter\n'
-+'  pct_diff = abs(computed_sales - shift_sales) / shift_sales\n\n'
-+'STEP 3 SELF-CORRECT if pct_diff > 0.05 OR shift_sales > 20000:\n'
-+'- The digits are WRONG. Re-examine each digit one by one.\n'
-+'- Which single digit change makes computed_sales match shift_sales within 5%?\n'
-+'- Correct it. Recalculate. Set correction_note to explain what you changed and why.\n'
-+'- If still unresolved after re-examination, set validation_flag true.\n\n'
-+'STEP 4 VERIFY CASH:\n'
-+'- DENOMINATIONS = COUNT not totals. 4 pcs of 1000-peso = p1000:4 not 4000.\n'
-+'- Verify: sum of (count x bill) should equal written cash_on_hand.\n\n'
-+'STEP 5 BOUNDING BOXES - return [x,y,w,h] as fractions 0.0-1.0 of image size:\n'
-+'  bbox_pump1: full Pump 1 table including all hose rows\n'
-+'  bbox_pump2: full Pump 2 table including all hose rows\n'
-+'  bbox_cash: denomination table and cash on hand section\n\n'
-+'Return ONLY one compact single-line JSON, no markdown, no backticks:\n'
-+'{"date":"YYYY-MM-DD","shift":"AM|PM|GY","cashier":"","pa":"",'
-+'"prices":{"U":0,"P":0,"D":0},'
-+'"dipstick":{"U":{"bef":0,"del":0,"aft":0},"P":{"bef":0,"del":0,"aft":0},"D":{"bef":0,"del":0,"aft":0}},'
-+'"pump1":[{"prod":"U","bl":0,"bs":0,"el":0,"es":0,"written_sales":0,"shift_liters":0,"computed_sales":0,"pct_diff":0,"validation_flag":false,"correction_note":""}],'
-+'"pump2":[same structure],'
-+'"cash_sales":0,"cash_remit":0,"cash_on_hand":0,'
-+'"denoms":{"p1000":0,"p500":0,"p100":0,"p50":0,"p20":0,"p10":0,"p5":0,"p1":0},'
-+'"gcash_amount":0,"gcash_ref":"",'
-+'"expenses":[{"amount":0,"details":"","signature":""}],'
-+'"payables":[{"amount":0,"details":""}],'
-+'"bbox_pump1":[0.0,0.0,1.0,0.45],"bbox_pump2":[0.0,0.45,1.0,0.45],"bbox_cash":[0.0,0.5,1.0,0.5],'
-+'"analysis":"What you read, what mismatches found, what corrections made, remaining flags"}';
-}
-
-function renderAI(j){
-  var all=[].concat((j.pump1||[]).map(function(h){return Object.assign({},h,{pump:'P1'});}),(j.pump2||[]).map(function(h){return Object.assign({},h,{pump:'P2'});}));
-  var html='<table class="vtbl"><thead><tr><th>Pump</th><th>Prod</th><th>Beg Liter</th><th>End Liter</th><th>Beg Sales</th><th>End Sales</th><th>Shift L</th><th>Written</th><th>Computed</th><th>Diff%</th><th>OK</th></tr></thead><tbody>';
-  all.forEach(function(h){
-    var pct=h.pct_diff||0, warn=h.validation_flag||(h.written_sales>20000)||(pct>0.05), fixed=h.correction_note&&h.correction_note.length>1;
-    var rowbg=warn?'rgba(255,82,82,.06)':fixed?'rgba(0,230,118,.04)':'';
-    html+='<tr style="background:'+rowbg+'">'
-      +'<td>'+h.pump+'</td>'
-      +'<td style="color:'+(PCOL[h.prod]||'#f0f4ff')+';font-weight:700">'+h.prod+'</td>'
-      +'<td style="font-size:10px">'+fN(h.bl,2)+'</td>'
-      +'<td style="font-size:10px">'+fN(h.el,2)+'</td>'
-      +'<td style="font-size:10px">'+fN(h.bs,2)+'</td>'
-      +'<td style="font-size:10px">'+fN(h.es,2)+'</td>'
-      +'<td>'+fN(h.shift_liters,2)+' L</td>'
-      +'<td>'+fP(h.written_sales)+'</td>'
-      +'<td style="color:'+(pct>0.05?'#ff5252':'#00e676')+'">'+fP(h.computed_sales)+'</td>'
-      +'<td style="color:'+(pct>0.05?'#ff5252':'#8899bb')+'font-size:11px">'+(pct>0?Math.round(pct*100)+'%':'&#8212;')+'</td>'
-      +'<td>'+(warn?'<span style="color:#ff5252;font-size:15px">&#9888;</span>':fixed?'<span style="color:#f9a825;font-size:13px" title="'+h.correction_note+'">&#9998;</span>':'<span style="color:#00e676;font-size:15px">&#10003;</span>')+'</td>'
-      +'</tr>'
-      +(fixed?'<tr style="background:rgba(249,168,37,.06)"><td colspan="11" style="font-size:10px;color:#f9a825;padding:3px 6px">&#9998; Corrected: '+h.correction_note+'</td></tr>':'')
-      +(warn&&!fixed?'<tr style="background:rgba(255,82,82,.06)"><td colspan="11" style="font-size:10px;color:#ff5252;padding:3px 6px">&#9888; Unresolved — verify against image crop below</td></tr>':'');
-  });
-  html+='</tbody></table>';
-  G('hose-tbl-wrap').innerHTML=html;
-  // Cash
-  var dt=0; BILLS.forEach(function(b){dt+=(j.denoms&&j.denoms['p'+b]||0)*b;});
-  var cok=Math.abs(dt-(j.cash_on_hand||0))<1;
-  G('cash-tbl-wrap').innerHTML='<div style="font-size:12px;color:#8899bb;display:flex;gap:12px;flex-wrap:wrap;align-items:center">'
-    +'<span>Written On Hand: <strong class="gld">'+fP(j.cash_on_hand||0)+'</strong></span>'
-    +'<span>Denom Sum: <strong>'+fP(dt)+'</strong></span>'
-    +'<span style="color:'+(cok?'#00e676':'#ff5252')+';font-weight:700">'+(cok?'&#10003; Match':'&#9888; Mismatch')+'</span>'
-    +'</div>';
-  G('ai-analysis').textContent=j.analysis||'';
-  // Auto-snip
-  autoSnip('snip-p1','cv-p1',j.bbox_pump1,'Pump 1');
-  autoSnip('snip-p2','cv-p2',j.bbox_pump2,'Pump 2');
-  autoSnip('snip-cash','cv-cash',j.bbox_cash,'Cash');
-}
-
-function autoSnip(boxId,cvId,bbox,label){
-  var box=G(boxId), cv=G(cvId);
-  if(!box||!cv||!bbox||!cropImg||!cropImg.naturalWidth){ if(box)box.style.display='none'; return; }
-  var iw=cropImg.naturalWidth, ih=cropImg.naturalHeight;
-  var x=Math.max(0,bbox[0]*iw), y=Math.max(0,bbox[1]*ih);
-  var w=Math.min(iw-x,bbox[2]*iw), h=Math.min(ih-y,bbox[3]*ih);
-  if(w<8||h<8){ box.style.display='none'; return; }
-  var scale=Math.min(4, 700/w);
-  cv.width=Math.round(w*scale); cv.height=Math.round(h*scale);
-  var ctx=cv.getContext('2d');
-  ctx.imageSmoothingEnabled=true; ctx.imageSmoothingQuality='high';
-  ctx.drawImage(cropImg,x,y,w,h,0,0,cv.width,cv.height);
-  box.style.display='block';
-}
-
-// ── APPLY AI DATA ────────────────────────────────────────
-function applyAI(){
-  var j=aiJson; if(!j)return;
-  if(j.date) G('h-date').value=j.date;
-  if(j.cashier) G('h-cashier').value=j.cashier;
-  if(j.pa) G('h-pa').value=j.pa;
-  if(j.shift){ SHIFT=j.shift; document.querySelectorAll('.shbtn').forEach(function(b){b.classList.toggle('act',b.textContent.trim()===j.shift);}); G('bdg-shift').textContent=j.shift; }
-  if(j.prices){ ['U','P','D'].forEach(function(p){if(j.prices[p]) G('price-'+p).value=j.prices[p];}); }
-  if(j.dipstick){ ['U','P','D'].forEach(function(p){ var d=j.dipstick[p]||{}; ['bef','del','aft'].forEach(function(k){ var el=G('dip-'+p+'-'+k); if(el&&d[k]!==undefined) el.value=d[k]; }); }); }
-  [1,2].forEach(function(p){ G('p'+p+'-body').innerHTML=''; });
-  rowCtr=0;
-  function applyHoses(pump,hoses){
-    (hoses||[]).forEach(function(h){ addHose(pump,{prod:h.prod||'U',bl:h.bl,bs:h.bs,el:h.el,es:h.es}); });
-    if(!hoses||!hoses.length){ addHose(pump,{prod:'U'}); addHose(pump,{prod:'U'}); addHose(pump,{prod:'P'}); addHose(pump,{prod:'D'}); }
-  }
-  applyHoses(1,j.pump1); applyHoses(2,j.pump2);
-  // Denoms with sanity check
-  if(j.denoms){ document.querySelectorAll('.denom').forEach(function(inp){ var b=parseInt(inp.dataset.bill),c=j.denoms['p'+b]||0; if(c>500)c=Math.round(c/b); if(c>99)c=0; inp.value=c||''; }); }
-  if(j.cash_remit) G('cash-remit').value=j.cash_remit;
-  if(j.gcash_amount) G('gcash-amt').value=j.gcash_amount;
-  if(j.gcash_ref) G('gcash-ref').value=j.gcash_ref;
-  var ea=document.querySelectorAll('.ea'), ed=document.querySelectorAll('.ed'), es=document.querySelectorAll('.es');
-  (j.expenses||[]).forEach(function(e,i){ if(i<6){ if(ea[i]&&e.amount)ea[i].value=e.amount; if(ed[i]&&e.details)ed[i].value=e.details; if(es[i]&&e.signature)es[i].value=e.signature; } });
-  G('pay-rows').innerHTML=''; payCtr=0;
-  (j.payables||[]).forEach(function(p){addPay(p);}); if(!j.payables||!j.payables.length)addPay();
-  recalcAll(); updateBadge(); goTab('header');
-}
-
-// ── SUBMIT ────────────────────────────────────────────────
-async function doClosed(){
-  var pool=localStorage.getItem('pf_pool')||'', stn=(localStorage.getItem('pf_stn')||'').trim(), d=G('h-date').value;
-  if(!pool){ alert('Set the Pool Monitor URL in Settings.'); return; }
-  if(!stn){ alert('Set this phone\'s Station Name in Settings.'); return; }
-  if(!d){ alert('Set the Date on the Header tab.'); return; }
-  if(!confirm(stn+' had NO shift on '+d+' '+SHIFT+'? Its stock will be carried over.')) return;
-  G('closed-btn').disabled=true;
-  try{
-    await fetch(pool,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},body:JSON.stringify({closed:true,station:stn,date:d,shift:SHIFT})});
-    showSt('closed-status','Sent: '+stn+' closed '+d+' '+SHIFT+' at '+new Date().toLocaleTimeString('en-PH'),'status stok');
-  }catch(e){ showSt('closed-status','Error: '+e.message,'status sterr'); }
-  G('closed-btn').disabled=false;
-}
-async function doSubmit(){
-  var url=localStorage.getItem('pf_url')||'', pool=localStorage.getItem('pf_pool')||'';
-  if(!url&&!pool){ alert('Set the Google Sheets URL and/or Pool Monitor URL in Settings.'); return; }
-  if(pool&&!(localStorage.getItem('pf_stn')||'').trim()){ alert('Set this phone\'s Station Name in Settings (needed for the combined stock report).'); return; }
-  G('sub-btn').disabled=true; G('sub-btn').innerHTML='<span class="spinner"></span> Submitting...';
-  try{
-    var body=JSON.stringify(buildPayload()), sent=[];
-    if(url){ await fetch(url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},body:body}); sent.push('Sheets'); }
-    if(pool){ await fetch(pool,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},body:body}); sent.push('Pool Monitor'); }
-    showSt('sub-status','Submitted to '+sent.join(' + ')+' at '+new Date().toLocaleTimeString('en-PH'),'status stok');
-  }catch(e){ showSt('sub-status','Error: '+e.message,'status sterr'); }
-  G('sub-btn').disabled=false; G('sub-btn').innerHTML='&#128640; Submit to Google Sheets';
-}
-
-function buildPayload(){
-  var pr=getProdTotals(), p1=getPumpTotal(1), p2=getPumpTotal(2), tot=p1+p2;
-  var hand=0, denoms={};
-  document.querySelectorAll('.denom').forEach(function(i){ var b=i.dataset.bill,c=parseInt(i.value)||0; denoms['p'+b]=c; hand+=c*parseInt(b); });
-  var remit=parseFloat(G('cash-remit').value)||0;
-  var pump1=[],pump2=[];
-  [1,2].forEach(function(p){ document.querySelectorAll('#p'+p+'-body tr').forEach(function(tr){
-    function g(c){var i=tr.querySelector('.m-'+c);return i?rawV(i):0;}
-    (p==1?pump1:pump2).push({prod:tr.dataset.prod,bl:g('bl'),bs:g('bs'),el:g('el'),es:g('es'),shift_liters:parseFloat(tr.dataset.sl||0),shift_sales:parseFloat(tr.dataset.ss||0)});
-  });});
-  var exps=[]; document.querySelectorAll('#exp-body tr').forEach(function(tr){
-    var a=parseFloat(tr.querySelector('.ea').value)||0,d=tr.querySelector('.ed').value,s=tr.querySelector('.es').value;
-    if(a||d)exps.push({amount:a,details:d,signature:s});
-  });
-  var dip={}; ['U','P','D'].forEach(function(p){dip[p]={bef:parseFloat(G('dip-'+p+'-bef').value)||0,del:parseFloat(G('dip-'+p+'-del').value)||0,aft:parseFloat(G('dip-'+p+'-aft').value)||0};});
-  return{station:(localStorage.getItem('pf_stn')||'').trim(),date:G('h-date').value,shift:SHIFT,cashier:G('h-cashier').value,pa:G('h-pa').value,
-    prices:{U:parseFloat(G('price-U').value)||0,P:parseFloat(G('price-P').value)||0,D:parseFloat(G('price-D').value)||0},
-    dipstick:dip,pump1:pump1,pump2:pump2,product_totals:pr,pump1_total:p1,pump2_total:p2,
-    total_sales:tot,cash_sales:tot,cash_remit:remit,cash_on_hand:hand,over_short:remit-tot,denoms:denoms,
-    gcash_amount:parseFloat(G('gcash-amt').value)||0,gcash_ref:G('gcash-ref').value,expenses:exps,
-    fuel_loans:parseFloat(G('fuel-loans').value)||0,submitted_at:new Date().toISOString()};
+// Register a minimal service worker only so iOS/Android treat this as an
+// installable app (required for "Add to Home Screen" to behave like a real
+// app rather than a bookmark on some Android/Chrome versions). No offline
+// caching logic -- these apps need a live connection to Supabase anyway.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>
 </body>
