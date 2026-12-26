@@ -88,6 +88,12 @@ const ALLOWED_CHAT_IDS = (Deno.env.get("TELEGRAM_ALLOWED_CHAT_ID") ?? "")
   .filter(Boolean);
 const WEBHOOK_SECRET = Deno.env.get("TELEGRAM_WEBHOOK_SECRET") ?? "";
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+// Pool hand-off + owner alerts + retry queue (all optional: leave unset to disable that part).
+const POOL_URL = Deno.env.get("POOL_MONITOR_URL") ?? "";          // Apps Script /exec URL of the pool monitor
+const ALERT_CHAT_ID = Deno.env.get("TELEGRAM_ALERT_CHAT_ID") ?? ""; // private owners' group id (negative number)
+const MAX_ATTEMPTS = 6;      // a queued photo is tried this many times, then the owner is told
+const RETRY_GAP_MIN = 10;    // minutes between automatic retries of the same photo
+const ALERT_GAP_HOURS = 6;   // at most one failure alert per this many hours
 
 // SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are provisioned automatically for every Edge
 // Function in this project — same pair enroll-employee already relies on. Never shipped
@@ -478,6 +484,11 @@ const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** A hose row with nothing written in ANY meter/sales column is an unused hose (e.g. GS1 pump 1 hoses 1-3), not an unreadable one.
+ *  A row with only SOME numbers missing is still "unreadable" and still blocks the pool hand-off. */
+const isBlankHose = (h: any): boolean =>
+  [h?.beg_liter, h?.end_liter, h?.beg_sales, h?.end_sales, h?.written_total_sales].every((v) => num(v) === null);
+
 function normProduct(raw: unknown): Product | null {
   const s = String(raw ?? "").trim().toLowerCase();
   if (s.startsWith("d")) return "Diesel";
@@ -527,7 +538,7 @@ function buildRows(x: Extraction, ctx: {
 
   for (const product of PRODUCTS) {
     const key = product.toLowerCase();
-    const hoses = (x.hoses ?? []).filter((h) => normProduct(h.product) === product);
+    const hoses = (x.hoses ?? []).filter((h) => normProduct(h.product) === product && !isBlankHose(h));
     const dipBeg = num(x.dipstick?.[`${key}_beg`]);
     const dipEnd = num(x.dipstick?.[`${key}_end`]);
     const unitPrice = num((x.prices as any)?.[key]);
@@ -680,10 +691,23 @@ function soldLitersFor(r: Row): number | null {
  * an unreadable hose reading is a report-wide fact, independent of which product it
  * happened to be dispensing.
  */
+function blankHoseGroups(x: Extraction): string[] {
+  const byPump = new Map<number, number[]>();
+  for (const h of x.hoses ?? []) {
+    if (!isBlankHose(h)) continue;
+    const list = byPump.get(h.pump) ?? [];
+    list.push(h.hose_no);
+    byPump.set(h.pump, list);
+  }
+  return [...byPump.entries()].sort(([a], [b]) => a - b).map(([pump, nos]) =>
+    `Pump ${pump} ${nos.length === 1 ? "hose" : "hoses"} ${nos.sort((a, b) => a - b).join(",")}`);
+}
+
 function unreadableHoseGroups(x: Extraction): string[] {
   const byPump = new Map<number, number[]>();
   for (const h of x.hoses ?? []) {
     if (h.beg_liter !== null && h.end_liter !== null) continue;
+    if (isBlankHose(h)) continue;            // blank row = unused hose, reported separately
     const list = byPump.get(h.pump) ?? [];
     list.push(h.hose_no);
     byPump.set(h.pump, list);
@@ -733,6 +757,10 @@ function buildReplyText(x: Extraction, rows: Row[]): string {
   if (unreadable.length) {
     lines.push(`Unreadable: ${unreadable.join("; ")}`);
   }
+  const blank = blankHoseGroups(x);
+  if (blank.length) {
+    lines.push(`Blank, counted as not used: ${blank.join("; ")}`);
+  }
 
   return lines.join("\n");
 }
@@ -754,49 +782,692 @@ function applyCaptionOverrides(x: Extraction, caption: unknown) {
   if (shift) x.shift = shift[0].toUpperCase();
 }
 
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
 // ---------------------------------------------------------------------------
-// Pipeline
+// Pool Monitor hand-off — sends each logged report to the Apps Script pool monitor
+// (the combined-stock report). Only CLEAN reports go in automatically: a report with a
+// missing dipstick, missing price, unreadable meter row, negative meter delta, over-limit
+// hose or low confidence is NOT sent (it would poison the pooled stock numbers) — the
+// owner is alerted instead so a person can enter it in the encoder.
 // ---------------------------------------------------------------------------
 
-async function processPhoto(message: any) {
-  const chat = message.chat;
-  const messageId = message.message_id;
+const POOL_CODE: Record<string, "U" | "P" | "D"> = { Unleaded: "U", Premium: "P", Diesel: "D" };
+const BLOCKING_FLAGS = [
+  "negative_meter_delta",
+  "unreadable_meter_rows",
+  "hose_sales_over",
+  "low_extraction_confidence",
+  "dipstick_half_recorded",
+  "dipstick_rose_without_delivery",
+];
+const TABLE = "telegram_shift_reconciliation";
+const PENDING = "telegram_pending_photos";
+
+// ---------------------------------------------------------------------------
+// BEST-EFFORT MODE. A report is never dropped just because a number is hard to read. The collector works out the
+// most likely figures, sends them to the pool, and lists every guess in `check` so a person can verify it
+// (the owners' group gets a ⚠️ message and the pool's combined report carries a "To verify" footer).
+// Only things that cannot be guessed still stop a report: no station, no usable price anywhere, or no dipstick
+// reading anywhere (this report or any earlier one).
+// ---------------------------------------------------------------------------
+const SHIFT_SEQ = ["AM", "PM", "GY"] as const;
+type Slot = { date: string; shift: string };
+type PoolCtx = { last?: Slot; prevAft?: Record<string, number>; prevPrice?: Record<string, number> };
+
+const MS_DAY = 86400000;
+const addDay = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * MS_DAY).toISOString().slice(0, 10);
+const todayManilaStr = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+const dateIsPlausible = (d: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(d) && Math.abs(Date.parse(d + "T00:00:00Z") - Date.parse(todayManilaStr() + "T00:00:00Z")) <= 10 * MS_DAY;
+/** A shift is dated the day it STARTS: AM -> PM -> GY of one date, then AM of the next date. */
+const nextSlot = (s: Slot): Slot => {
+  const i = SHIFT_SEQ.indexOf(s.shift as any);
+  return i === 2 ? { date: addDay(s.date, 1), shift: "AM" } : { date: s.date, shift: SHIFT_SEQ[i + 1] };
+};
+const slotRank = (s: Slot) => Date.parse(s.date + "T00:00:00Z") / MS_DAY * 3 + SHIFT_SEQ.indexOf(s.shift as any);
+
+/** Fix an unreadable / wrong date or shift from the station's own sequence (after GY comes AM of the next day). */
+function resolveSlot(date: string, shift: string, last?: Slot): { date: string; shift: string; note?: string } | { skip: string } {
+  const dateOk = dateIsPlausible(date);
+  const shiftOk = (SHIFT_SEQ as readonly string[]).includes(shift);
+  if (dateOk && shiftOk) return { date, shift };
+  if (!last) return { skip: !shiftOk ? "shift not readable and no earlier report to follow" : `date ${date || "?"} not readable and no earlier report to follow` };
+  const walk: Slot[] = [];
+  let s = nextSlot(last);
+  for (let i = 0; i < 9; i++) { walk.push(s); s = nextSlot(s); }
+  const pick = !dateOk && !shiftOk ? walk[0]
+    : !shiftOk ? (walk.find((w) => w.date === date) ?? { date, shift: walk[0].shift })
+    : (walk.find((w) => w.shift === shift) ?? walk[0]);
+  const note = `${!dateOk ? "date" : ""}${!dateOk && !shiftOk ? " and " : ""}${!shiftOk ? "shift" : ""} not clear on the report -> taken as ${pick.shift} ${pick.date} (follows ${last.shift} ${last.date})`;
+  return { date: pick.date, shift: pick.shift, note };
+}
+
+/** Last slot, last closing dip and last price per product for this station, from its earlier reports. */
+async function loadPoolCtx(rows: any[]): Promise<PoolCtx> {
+  try {
+    const station = String(rows[0]?.station ?? "").trim().toUpperCase();
+    if (!station) return {};
+    const { data } = await adminClient.from(TABLE)
+      .select("report_date, shift, product, dip_end_liters, unit_price, telegram_message_id, price_change")
+      .eq("station", station).order("telegram_message_id", { ascending: false }).limit(30);
+    const ctx: PoolCtx = { prevAft: {}, prevPrice: {} };
+    for (const d of (data ?? []) as any[]) {
+      if (d.telegram_message_id === rows[0]?.telegram_message_id) continue;
+      const sh = String(d.shift ?? "").toUpperCase();
+      if (!d.price_change && dateIsPlausible(String(d.report_date ?? "")) && (SHIFT_SEQ as readonly string[]).includes(sh)) {
+        const sl = { date: String(d.report_date), shift: sh };
+        if (!ctx.last || slotRank(sl) > slotRank(ctx.last)) ctx.last = sl;
+      }
+      const code = POOL_CODE[String(d.product)];
+      if (!code) continue;
+      if (ctx.prevAft![code] === undefined && num(d.dip_end_liters) !== null && num(d.dip_end_liters)! > 0) ctx.prevAft![code] = d.dip_end_liters;
+      if (ctx.prevPrice![code] === undefined && num(d.unit_price) !== null && num(d.unit_price)! > 0) ctx.prevPrice![code] = d.unit_price;
+    }
+    return ctx;
+  } catch (e) {
+    console.error("loadPoolCtx failed:", e instanceof Error ? e.message : String(e));
+    return {};
+  }
+}
+
+/** Handwritten 6 and 0 look alike: every single-digit 0<->6 swap of a meter reading. */
+function digitVariants(v: number): number[] {
+  const s = v.toFixed(2), out: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const alt = s[i] === "0" ? "6" : s[i] === "6" ? "0" : null;
+    if (alt) out.push(Number(s.slice(0, i) + alt + s.slice(i + 1)));
+  }
+  return out;
+}
+
+/** Liters sold on ONE hose. If the meters disagree with what the cashier wrote in pesos, try the 0<->6 reading. */
+function hoseLiters(h: any, price: number, notes: string[], label: string): number | null {
+  const bl = num(h?.beg_liter), el = num(h?.end_liter);
+  const bs = num(h?.beg_sales), es = num(h?.end_sales);
+  const written = num(h?.written_total_sales) ?? (bs !== null && es !== null ? es - bs : null);
+  const expected = written !== null && written > 0 && price > 0 ? written / price : null;
+  if (bl !== null && el !== null) {
+    const delta = el - bl;
+    const tol = expected !== null ? Math.max(0.8, expected * 0.02) : 0;
+    if (delta >= 0 && (expected === null || Math.abs(delta - expected) <= tol)) return delta;
+    if (expected !== null) {
+      let best: { delta: number; what: string } | null = null;
+      const consider = (b: number, e: number, what: string) => {
+        const d = e - b;
+        if (d >= 0 && Math.abs(d - expected) <= tol && (!best || Math.abs(d - expected) < Math.abs(best.delta - expected))) best = { delta: d, what };
+      };
+      for (const v of digitVariants(el)) consider(bl, v, `end ${el} read as ${v}`);
+      for (const v of digitVariants(bl)) consider(v, el, `start ${bl} read as ${v}`);
+      if (best) { notes.push(`${label}: meter digit 0/6 corrected (${(best as any).what})`); return (best as any).delta; }
+      notes.push(`${label}: meter says ${round2(delta)} L but cashier's pesos say ${round2(expected)} L - used the pesos`);
+      return expected;
+    }
+    if (delta < 0) { notes.push(`${label}: meter went backwards and no pesos written - hose ignored`); return null; }
+    return delta;
+  }
+  if (expected !== null) { notes.push(`${label}: meter not readable - liters taken from the written pesos`); return expected; }
+  if (!isBlankHose(h)) notes.push(`${label}: hose not readable - ignored`);
+  return null;
+}
+
+type PoolBuild = { payload: Record<string, unknown>; check: string[]; fix?: { date: string; shift: string } } | { skip: string };
+
+/** rows = the per-product table rows of ONE photo (fresh Row[] or rows read back from the table). */
+function buildPoolPayload(rows: any[], ctx: PoolCtx = {}): PoolBuild {
+  if (!rows.length) return { skip: "no rows" };
+  const f = rows[0];
+  const station = String(f.station ?? "").trim().toUpperCase();
+  if (!station) return { skip: "station not readable" };
+  const check: string[] = [];
+  const slot = resolveSlot(String(f.report_date ?? "").trim(), String(f.shift ?? "").trim().toUpperCase(), ctx.last);
+  if ("skip" in slot) return { skip: slot.skip };
+  if (slot.note) check.push(slot.note);
+  const { date, shift } = slot;
+
+  const problems: string[] = [];
+  const dipstick: Record<string, { bef: number; del: number; aft: number }> = {};
+  const totals: Record<string, { l: number; s: number }> = {};
+  const prices: Record<string, number> = {};
+  for (const c of ["U", "P", "D"]) { dipstick[c] = { bef: 0, del: 0, aft: 0 }; totals[c] = { l: 0, s: 0 }; prices[c] = 0; }
+  const pump1: unknown[] = [];
+  const pump2: unknown[] = [];
+  let cashSales = 0;
+  let active = 0;
+  if (String(f.extraction_confidence) === "low") check.push("photo was hard to read overall (low confidence)");
+
+  for (const r of rows) {
+    const code = POOL_CODE[String(r.product)];
+    if (!code) continue;
+    const name = String(r.product);
+    const notes: string[] = [];
+    const flags = String(r.flags ?? "");
+    const price = num(r.unit_price) ?? 0;
+    let usePrice = price;
+    if (!(usePrice > 0) && ctx.prevPrice?.[code]) { usePrice = ctx.prevPrice[code]; notes.push(`${name}: price not readable - used earlier price ${usePrice}`); }
+
+    // sold liters: corrected meters, cross-checked with the cashier's pesos and the dip
+    const hoses = (Array.isArray(r.hose_detail) ? r.hose_detail : []).filter((h: any) => !isBlankHose(h));
+    let meter: number | null = null;
+    const perHose: { h: any; l: number | null }[] = [];
+    for (const h of hoses) {
+      const l = hoseLiters(h, usePrice, notes, `${name} pump ${h?.pump ?? "?"} hose ${h?.hose_no ?? "?"}`);
+      perHose.push({ h, l });
+      if (l !== null) meter = (meter ?? 0) + l;
+    }
+    if (hoses.length === 0) meter = num(r.meter_sold_liters);
+    const pesosTotal = num(r.written_sales_pesos);
+    const writtenL = pesosTotal !== null && usePrice > 0 ? pesosTotal / usePrice : null;
+    const del = num(r.delivered_liters) ?? 0;
+    const dBeg0 = num(r.dip_beg_liters), dEnd0 = num(r.dip_end_liters);
+    const dipImplied = dBeg0 !== null && dEnd0 !== null ? dBeg0 + del - dEnd0 : null;
+
+    let sold: number | null = meter;
+    if (meter !== null && writtenL !== null && Math.abs(meter - writtenL) > Math.max(1, meter * 0.03)) {
+      if (dipImplied !== null && Math.abs(writtenL - dipImplied) < Math.abs(meter - dipImplied)) { sold = writtenL; notes.push(`${name}: meters (${round2(meter)} L) and written pesos (${round2(writtenL)} L) disagree - used the pesos, closer to the dip`); }
+      else notes.push(`${name}: meters (${round2(meter)} L) and written pesos (${round2(writtenL)} L) disagree - kept the meters`);
+    } else if (meter === null && writtenL !== null) { sold = writtenL; notes.push(`${name}: sold liters taken from the written pesos`); }
+    else if (meter === null && dipImplied !== null && dipImplied > 0) { sold = dipImplied; notes.push(`${name}: sold liters estimated from the dip only`); }
+    const l = sold ?? 0;
+    const s = pesosTotal !== null && Math.abs(l - (writtenL ?? l)) <= Math.max(1, l * 0.03) ? pesosTotal : usePrice > 0 ? l * usePrice : 0;
+
+    // dipstick: fill a missing reading from the previous report, or assume no unexplained change
+    let bef = dBeg0, aft = dEnd0;
+    const hasActivity = l > 0 || s > 0;
+    if (bef === null && ctx.prevAft?.[code] !== undefined) { bef = ctx.prevAft[code]; notes.push(`${name}: opening dip not readable - used the last closing dip ${bef}`); }
+    if (aft === null && bef !== null) { aft = round2(bef + del - l); if (hasActivity || dBeg0 !== null) notes.push(`${name}: closing dip not readable - assumed ${aft} (no unexplained change)`); }
+    if (bef === null && aft !== null) { bef = round2(aft + l - del); notes.push(`${name}: opening dip not readable - assumed ${bef}`); }
+    if (hasActivity && (bef === null || aft === null)) problems.push(`${name}: no dipstick reading here or in any earlier report`);
+    if (hasActivity && !(usePrice > 0)) problems.push(`${name}: price not readable and none on record`);
+    if (hasActivity) active++;
+    if (flags.includes("dipstick_rose_without_delivery")) notes.push(`${name}: tank rose with no delivery written - delivery missing or dip misread`);
+    check.push(...notes);
+
+    dipstick[code] = { bef: bef ?? 0, del, aft: aft ?? 0 };
+    totals[code] = { l: round2(l), s: round2(s) };
+    prices[code] = usePrice;
+    cashSales += s;
+    for (const { h, l: hl } of perHose) {
+      const bs = num(h?.beg_sales), es = num(h?.end_sales);
+      const ss = num(h?.written_total_sales) ?? (bs !== null && es !== null ? es - bs : (hl ?? 0) * usePrice);
+      (h?.pump === 2 ? pump2 : pump1).push({ prod: code, shift_liters: round2(hl ?? 0), shift_sales: round2(ss) });
+    }
+  }
+  if (!active) {
+    const anyDip = rows.some((r) => num(r.dip_beg_liters) !== null || num(r.dip_end_liters) !== null);
+    if (!anyDip) problems.push("nothing readable on the report (no sales, no dipstick)");
+    else check.push("no fuel sales read on this report - recorded as zero sales");
+  }
+  if (problems.length) return { skip: [...new Set(problems)].join("; ") };
+
+  return {
+    payload: {
+      src: "telegram", // pool monitor: no cash row, and an encoder copy always outranks this one
+      station, date, shift,
+      seg: Number(f.seg ?? 1) || 1,      // price-change parts are numbered 1,2,..; the end-of-shift photo is the last
+      final: !f.price_change,            // a price-change part does not finish the shift
+      cashier: "",
+      pa: String(f.attendant ?? ""),
+      check,                             // every guess made above, shown to the owners as "To verify"
+      prices, dipstick, product_totals: totals, pump1, pump2,
+      cash_sales: round2(cashSales), cash_remit: 0, over_short: 0, expenses: [],
+      submitted_at: new Date().toISOString(),
+    },
+    check,
+    fix: date !== String(f.report_date ?? "") || shift !== String(f.shift ?? "").toUpperCase() ? { date, shift } : undefined,
+  };
+}
+
+async function setPoolStatus(messageId: number, status: string, note: string | null) {
+  try {
+    await adminClient
+      .from(TABLE)
+      .update({
+        pool_status: status,
+        pool_note: note ? note.slice(0, 300) : null,
+        pool_sent_at: status === "sent" ? new Date().toISOString() : null,
+      })
+      .eq("telegram_message_id", messageId);
+  } catch (e) {
+    console.error("setPoolStatus failed:", e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function postToPool(payload: Record<string, unknown>): Promise<{ ok: boolean; note: string }> {
+  if (!POOL_URL) return { ok: false, note: "POOL_MONITOR_URL is not set" };
+  try {
+    const res = await fetch(POOL_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(payload),
+      redirect: "follow",
+      signal: AbortSignal.timeout(30000),
+    });
+    const text = await res.text();
+    let j: any = {};
+    try { j = JSON.parse(text); } catch { /* not JSON */ }
+    if (j?.ok === true) return { ok: true, note: j.ignored ? "pool kept a better copy" : "" };
+    return { ok: false, note: String(j?.error ?? `HTTP ${res.status}`).slice(0, 200) };
+  } catch (e) {
+    return { ok: false, note: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Never throws. quiet = no owner alert (used by the background retry of failed hand-offs). */
+async function forwardToPool(rows: any[], messageId: number, quiet = false) {
+  try {
+    if (!POOL_URL) return;
+    const ctx = await loadPoolCtx(rows);
+    const built = buildPoolPayload(rows, ctx);
+    const label = `${rows[0]?.station ?? "?"} ${rows[0]?.shift ?? "?"} ${rows[0]?.report_date ?? "?"}`;
+    if ("skip" in built) {
+      await setPoolStatus(messageId, "skipped", built.skip);
+      if (!quiet) {
+        await alertOwner(
+          `⚠️ ${label} is logged but NOT added to the pool report: ${built.skip}.\nEnter this shift in the encoder (or re-post a clearer photo) so the pooled stock stays right.`,
+          true,
+        );
+      }
+      return;
+    }
+    if (built.fix) {   // keep the stored report on the date/shift the sequence gave it
+      try { await adminClient.from(TABLE).update({ report_date: built.fix.date, shift: built.fix.shift }).eq("telegram_message_id", messageId); } catch (_) { /* best effort */ }
+    }
+    const r = await postToPool(built.payload);
+    if (r.ok) {
+      await setPoolStatus(messageId, "sent", built.check.length ? `to verify: ${built.check.join(" | ")}`.slice(0, 280) : r.note || null);
+      if (built.check.length && !quiet) {
+        await alertOwner(`⚠️ ${built.payload.station} ${built.payload.shift} ${built.payload.date} is in the pool report using best guesses - please verify against the photo:\n• ${built.check.join("\n• ")}`, true);
+      }
+    } else {
+      await setPoolStatus(messageId, "failed", r.note);
+      if (!quiet) {
+        await alertOwner(
+          `⚠️ ${label} is logged but the pool report update failed (${r.note}). It will be retried automatically.`,
+        );
+      }
+    }
+  } catch (e) {
+    console.error("forwardToPool failed:", e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** Re-sends every report whose pool hand-off failed earlier. */
+async function retryPool(): Promise<number> {
+  try {
+    const { data, error } = await adminClient
+      .from(TABLE)
+      .select("*")
+      .eq("pool_status", "failed")
+      .order("created_at", { ascending: true })
+      .limit(60);
+    if (error || !data?.length) return 0;
+    const byMsg = new Map<number, any[]>();
+    for (const r of data) {
+      const list = byMsg.get(r.telegram_message_id) ?? [];
+      list.push(r);
+      byMsg.set(r.telegram_message_id, list);
+    }
+    for (const [id, list] of byMsg) await forwardToPool(list, id, true);
+    return byMsg.size;
+  } catch (e) {
+    console.error("retryPool failed:", e instanceof Error ? e.message : String(e));
+    return 0;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Owner alerts (new private group). Rate-limited so a bad key doesn't spam you.
+// ---------------------------------------------------------------------------
+
+async function alertOwner(text: string, always = false, messageId?: number) {
+  if (!ALERT_CHAT_ID) return;
+  try {
+    if (!always) {
+      const since = new Date(Date.now() - ALERT_GAP_HOURS * 3600 * 1000).toISOString();
+      const { data } = await adminClient.from(PENDING).select("id").gt("alerted_at", since).limit(1);
+      if (data && data.length) return;
+    }
+    await tg("sendMessage", { chat_id: ALERT_CHAT_ID, text, disable_web_page_preview: true });
+    if (messageId !== undefined) {
+      await adminClient
+        .from(PENDING)
+        .update({ alerted_at: new Date().toISOString() })
+        .eq("telegram_message_id", messageId);
+    }
+  } catch (e) {
+    console.error("alertOwner failed:", e instanceof Error ? e.message : String(e));
+  }
+}
+
+const isAuthError = (e: any) =>
+  e?.status === 401 || /authentication_error|invalid x-api-key/i.test(String(e?.message ?? e));
+
+// ---------------------------------------------------------------------------
+// Pipeline — a photo is NEVER dropped: if reading it fails for any reason it is queued
+// in telegram_pending_photos (Telegram keeps the file) and retried automatically.
+// ---------------------------------------------------------------------------
+
+type PhotoSize = { file_id: string; width?: number; height?: number; file_size?: number };
+type Job = {
+  chatId: number | string;
+  messageId: number;
+  photo: PhotoSize[];
+  caption: string;
+  reportedBy: string;
+  link: string;
+};
+
+function jobFromMessage(message: any): Job {
   const reportedBy =
     [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") ||
     message.from?.username ||
     "";
+  return {
+    chatId: message.chat.id,
+    messageId: message.message_id,
+    photo: message.photo,
+    caption: typeof message.caption === "string" ? message.caption : "",
+    reportedBy,
+    link: messageLink(message.chat, message.message_id),
+  };
+}
 
+function bestFileId(photo: PhotoSize[]): string {
+  return photo.reduce((a, b) => {
+    const area = (p: PhotoSize) => (p.width ?? 0) * (p.height ?? 0) || (p.file_size ?? 0);
+    return area(b) > area(a) ? b : a;
+  }).file_id;
+}
+
+async function alreadyLogged(messageId: number): Promise<boolean> {
+  const { data } = await adminClient.from(TABLE).select("id").eq("telegram_message_id", messageId).limit(1);
+  return !!(data && data.length);
+}
+
+// ---------------------------------------------------------------------------
+// Price change mid-shift: the crew posts an extra photo captioned "PRICE CHANGE" at the moment the price
+// changes (meters/dip as of that moment, old prices). The normal end-of-shift photo then covers the rest of the
+// shift at the new prices. The pool adds the parts up and prices each part at its own price.
+// ---------------------------------------------------------------------------
+const isPriceChange = (caption: string) => /price\s*-?\s*change|\bPC\b/i.test(caption || "");
+
+/** Which part of the shift is this photo? Price-change photos count 1,2,...; the final photo is the one after. */
+async function segmentFor(r: any, pc: boolean, caption: string): Promise<number> {
+  const { data } = await adminClient.from(TABLE).select("telegram_message_id")
+    .eq("station", r.station).eq("report_date", r.report_date).eq("shift", r.shift).eq("price_change", true);
+  const n = new Set((data ?? []).map((d: any) => d.telegram_message_id)).size;
+  if (pc) {
+    const m = (caption || "").match(/price\s*-?\s*change\s*#?\s*(\d)/i);
+    return m ? Math.max(1, parseInt(m[1], 10)) : n + 1;
+  }
+  return n + 1;
+}
+
+/** Download -> read with Claude -> insert. Throws on ANY failure (caller queues it). */
+async function runReport(job: Job): Promise<{ extraction: Extraction; rows: Row[] }> {
+  const { base64, mediaType, fileId } = await downloadPhoto(job.photo);
+  const extraction = await extractReport(base64, mediaType);
+  applyCaptionOverrides(extraction, job.caption);
+  const rows = buildRows(extraction, {
+    fileId,
+    link: job.link,
+    messageId: job.messageId,
+    reportedBy: job.reportedBy,
+  });
+  // Idempotent: Telegram re-deliveries / retries must never create duplicate rows.
+  if (rows.length > 0) {
+    const pc = isPriceChange(job.caption);
+    if (!(await alreadyLogged(job.messageId))) {
+      const seg = await segmentFor(rows[0], pc, job.caption);
+      for (const r of rows as any[]) { r.price_change = pc; r.seg = seg; }
+      await insertRows(rows);
+    } else {
+      const { data } = await adminClient.from(TABLE).select("seg, price_change").eq("telegram_message_id", job.messageId).limit(1);
+      for (const r of rows as any[]) { r.price_change = data?.[0]?.price_change ?? pc; r.seg = data?.[0]?.seg ?? 1; }
+    }
+  }
+  return { extraction, rows };
+}
+
+async function enqueue(job: Job, err: string) {
   try {
-    const { base64, mediaType, fileId } = await downloadPhoto(message.photo);
-    const extraction = await extractReport(base64, mediaType);
-    applyCaptionOverrides(extraction, message.caption);
-    const rows = buildRows(extraction, {
-      fileId,
-      link: messageLink(chat, messageId),
-      messageId,
-      reportedBy,
-    });
+    const { error } = await adminClient.from(PENDING).upsert(
+      {
+        chat_id: String(job.chatId),
+        telegram_message_id: job.messageId,
+        file_id: bestFileId(job.photo),
+        caption: job.caption || null,
+        reported_by: job.reportedBy || null,
+        link: job.link || null,
+        attempts: 1,
+        last_error: err.slice(0, 500),
+        last_attempt_at: new Date().toISOString(),
+        done_at: null,
+      },
+      { onConflict: "telegram_message_id" },
+    );
+    if (error) console.error("enqueue failed:", error.message);
+  } catch (e) {
+    console.error("enqueue failed:", e instanceof Error ? e.message : String(e));
+  }
+}
 
-    if (rows.length === 0) {
+async function handleFailure(job: Job, e: unknown) {
+  const msg = e instanceof Error ? e.message : String(e);
+  console.error("processPhoto failed:", msg);
+  await enqueue(job, msg);
+  if (isAuthError(e)) {
+    await reply(
+      job.chatId,
+      job.messageId,
+      "⏳ Photo saved. The AI reader has a key problem — the owner was alerted. It will be logged automatically once fixed; no need to re-post.",
+    );
+    await alertOwner(
+      "🔑 SHIFT REPORT BOT: the Anthropic API key was rejected (401).\nEvery photo is being SAVED and will be logged automatically once the key works — nothing is lost.\nFix: create a new key (Expires: Never) and replace the ANTHROPIC_API_KEY secret in Supabase, then send /retry in this group.",
+      false,
+      job.messageId,
+    );
+  } else {
+    await reply(
+      job.chatId,
+      job.messageId,
+      `⏳ Photo saved, but it could not be read just now. It will be retried automatically; no need to re-post.\n\n(${msg.slice(0, 160)})`,
+    );
+    await alertOwner(
+      `⚠️ SHIFT REPORT BOT: could not read a report photo${job.reportedBy ? " from " + job.reportedBy : ""}.\nIt is saved and will be retried automatically (up to ${MAX_ATTEMPTS} tries).\nError: ${msg.slice(0, 200)}`,
+      false,
+      job.messageId,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Attendance: the P/A named on a report is recorded as "reported on shift" (never straight into
+// timesheet_entries -- a supervisor confirms it in Timesheet Admin). Names are matched to `employees`.
+// ---------------------------------------------------------------------------
+function normName(s: string): string {
+  return String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function matchEmployee(name: string): Promise<string | number | null> {
+  const n = normName(name);
+  if (!n) return null;
+  const { data: al } = await adminClient.from("employee_name_aliases").select("employee_id").eq("alias_norm", n).limit(1);
+  if (al && al.length) return al[0].employee_id;
+  const { data: emps } = await adminClient.from("employees").select("id, full_name").eq("status", "active");
+  const list = (emps ?? []).map((e: any) => ({ id: e.id, norm: normName(e.full_name) }));
+  const exact = list.filter((e) => e.norm === n);
+  if (exact.length === 1) return exact[0].id;
+  const toks = n.split(" ");
+  const sub = list.filter((e) => { const et = e.norm.split(" "); return toks.every((t) => et.includes(t)); });
+  return sub.length === 1 ? sub[0].id : null;   // ambiguous or unknown -> left for a person to match once
+}
+
+/** Never throws. One row per person named in the P/A field ("Ben / Jose" = two people). */
+async function recordAttendance(rows: any[]) {
+  try {
+    const f = rows[0];
+    if (!f?.station || !f?.report_date || !f?.shift) return;
+    const names = String(f.attendant ?? "").split(/[\/,&+]|\band\b/i).map((x) => x.trim()).filter(Boolean);
+    for (const name of names) {
+      const empId = await matchEmployee(name);
+      const { error } = await adminClient.from("shift_report_attendance").upsert({
+        station: String(f.station).toUpperCase(),
+        report_date: f.report_date,
+        shift: String(f.shift).toUpperCase(),
+        role: "PA",
+        reported_name: name,
+        name_norm: normName(name),
+        employee_id: empId,
+        match_status: empId ? "matched" : "unmatched",
+        source: "telegram",
+        telegram_message_id: f.telegram_message_id,
+      }, { onConflict: "station,report_date,shift,role,name_norm", ignoreDuplicates: true });
+      if (error) console.error("attendance upsert failed:", error.message);
+    }
+  } catch (e) {
+    console.error("recordAttendance failed:", e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function processPhoto(message: any) {
+  const job = jobFromMessage(message);
+  let res: { extraction: Extraction; rows: Row[] };
+  try {
+    res = await runReport(job);
+  } catch (e) {
+    await handleFailure(job, e);
+    return;
+  }
+  try {
+    if (res.rows.length === 0) {
       await reply(
-        chat.id,
-        messageId,
+        job.chatId,
+        job.messageId,
         "⚠️ I read the photo but found no pump or dipstick figures on it. Nothing logged — please re-post a clearer shot of the full report.",
       );
       return;
     }
-
-    await insertRows(rows);
-    await reply(chat.id, messageId, buildReplyText(extraction, rows));
+    const r0: any = res.rows[0];
+    const pcNote = r0?.price_change
+      ? `💲 PRICE-CHANGE report (part ${r0.seg}) logged. When the shift ends, send the normal end-of-shift report as usual.\n\n`
+      : "";
+    await reply(job.chatId, job.messageId, pcNote + buildReplyText(res.extraction, res.rows));
+    await forwardToPool(res.rows, job.messageId);
+    await recordAttendance(res.rows);
+    await drainQueue(false); // the key just worked: clear anything that was waiting
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error("processPhoto failed:", msg);
-    await reply(
-      chat.id,
-      messageId,
-      `⚠️ Could not log this report — nothing was saved. Please re-post it.\n\n(${msg.slice(0, 300)})`,
-    );
+    console.error("post-save steps failed:", e instanceof Error ? e.message : String(e));
   }
+}
+
+/** Re-processes queued photos. force = ignore the retry gap and give up-counters a fresh start (/retry). */
+async function drainQueue(force: boolean): Promise<{ done: number; failed: number; waiting: number }> {
+  const out = { done: 0, failed: 0, waiting: 0 };
+  try {
+    if (force) await adminClient.from(PENDING).update({ attempts: 0 }).is("done_at", null);
+    const gap = new Date(Date.now() - RETRY_GAP_MIN * 60 * 1000).toISOString();
+    let q = adminClient
+      .from(PENDING)
+      .select("*")
+      .is("done_at", null)
+      .lt("attempts", MAX_ATTEMPTS)
+      .order("created_at", { ascending: true })
+      .limit(5);
+    if (!force) q = q.or(`last_attempt_at.is.null,last_attempt_at.lt.${gap}`);
+    const { data, error } = await q;
+    if (error || !data?.length) {
+      out.waiting = await countWaiting();
+      return out;
+    }
+    for (const p of data) {
+      // claim the job (optimistic lock) so two overlapping runs never process it twice
+      const { data: claimed } = await adminClient
+        .from(PENDING)
+        .update({ attempts: p.attempts + 1, last_attempt_at: new Date().toISOString() })
+        .eq("id", p.id)
+        .eq("attempts", p.attempts)
+        .select("id");
+      if (!claimed?.length) continue;
+      const job: Job = {
+        chatId: p.chat_id,
+        messageId: Number(p.telegram_message_id),
+        photo: [{ file_id: p.file_id }],
+        caption: p.caption ?? "",
+        reportedBy: p.reported_by ?? "",
+        link: p.link ?? "",
+      };
+      try {
+        const res = await runReport(job);
+        await adminClient.from(PENDING).update({ done_at: new Date().toISOString(), last_error: null }).eq("id", p.id);
+        out.done++;
+        if (res.rows.length === 0) {
+          await reply(job.chatId, job.messageId, "⚠️ Retried this photo but found no pump or dipstick figures on it. Please re-post a clearer shot.");
+        } else {
+          await reply(job.chatId, job.messageId, "✅ Logged (retried)\n" + buildReplyText(res.extraction, res.rows));
+          await forwardToPool(res.rows, job.messageId);
+          await recordAttendance(res.rows);
+        }
+      } catch (e) {
+        out.failed++;
+        const msg = e instanceof Error ? e.message : String(e);
+        await adminClient.from(PENDING).update({ last_error: msg.slice(0, 500) }).eq("id", p.id);
+        if (p.attempts + 1 >= MAX_ATTEMPTS) {
+          await reply(job.chatId, job.messageId, `⚠️ Still could not read this photo after ${MAX_ATTEMPTS} tries — please re-post a clearer shot.`);
+          await alertOwner(`⚠️ Gave up on a photo from ${job.reportedBy || "?"} after ${MAX_ATTEMPTS} tries: ${msg.slice(0, 200)}\nSend /retry after fixing the cause.`, true);
+        }
+      }
+    }
+  } catch (e) {
+    console.error("drainQueue failed:", e instanceof Error ? e.message : String(e));
+  }
+  out.waiting = await countWaiting();
+  return out;
+}
+
+async function countWaiting(): Promise<number> {
+  try {
+    const { count } = await adminClient.from(PENDING).select("id", { count: "exact", head: true }).is("done_at", null);
+    return count ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+const todayManila = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+
+/** /last GS1 -- "no other station to follow": the pool marks every station that has not reported as closed. */
+async function runLastCommand(chatId: number | string, messageId: number, station: string) {
+  const { data } = await adminClient.from(TABLE).select("report_date, shift, telegram_message_id")
+    .eq("station", station).eq("price_change", false).order("telegram_message_id", { ascending: false }).limit(1);
+  const last = data?.[0];
+  if (!last) { await reply(chatId, messageId, `I have no report from ${station} yet. Post its shift report photo first, then send /last ${station}.`); return; }
+  const r = await postToPool({ closeout: true, station, date: last.report_date, shift: last.shift });
+  await reply(chatId, messageId, r.ok
+    ? `✅ ${station} ${last.shift} ${last.report_date}: other stations marked closed (their stock carries over). Combined report is going to the owners' group.`
+    : `⚠️ Could not reach the pool report (${r.note}). Try /last ${station} again in a minute.`);
+}
+
+/** /closed GS2 AM [YYYY-MM-DD] -- that station did not operate this shift; its stock is carried over. */
+async function runClosedCommand(chatId: number | string, messageId: number, station: string, shift: string, date: string) {
+  const r = await postToPool({ closed: true, station, date, shift });
+  await reply(chatId, messageId, r.ok
+    ? `✅ ${station} marked closed for ${shift} ${date}. Its stock carries over.`
+    : `⚠️ Could not reach the pool report (${r.note}). Try again in a minute.`);
+}
+
+async function runRetryCommand(chatId: number | string, messageId: number) {
+  const q = await drainQueue(true);
+  const p = await retryPool();
+  await reply(
+    chatId,
+    messageId,
+    `🔁 Retry done: ${q.done} photo(s) logged, ${q.failed} still failing, ${q.waiting} waiting. Pool hand-offs re-sent: ${p}.`,
+  );
 }
 
 // Guards against Telegram re-delivering an update whose ack we were too slow to return.
@@ -819,6 +1490,14 @@ Deno.serve(async (req: Request) => {
     return new Response("ok", { status: 200 });
   }
 
+  // Scheduled retry hook (optional pg_cron / any caller that knows the webhook secret):
+  // POST {"action":"retry"} re-processes queued photos and failed pool hand-offs.
+  if (update?.action === "retry") {
+    const q = await drainQueue(false);
+    const p = await retryPool();
+    return json({ ok: true, ...q, pool_resent: p });
+  }
+
   const message = update.message ?? update.channel_post ?? update.edited_message ?? null;
   const chatId = message?.chat?.id;
 
@@ -837,9 +1516,41 @@ Deno.serve(async (req: Request) => {
     return new Response("ok", { status: 200 });
   }
 
+  const fromAllowed = ALLOWED_CHAT_IDS.includes(String(chatId));
+  const fromOwner = !!ALERT_CHAT_ID && String(chatId) === ALERT_CHAT_ID;
+
+  // /retry — from the shift-report group or the owner's private group.
+  if (message && (fromAllowed || fromOwner) && /^\/retry(@\w+)?\b/i.test(String(message.text ?? ""))) {
+    const work = runRetryCommand(chatId, message.message_id);
+    if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(work);
+    else await work;
+    return new Response("ok", { status: 200 });
+  }
+
+  // /last GS1  and  /closed GS2 AM [date] -- same two groups as /retry.
+  const cmdText = String(message?.text ?? "");
+  const lastM = cmdText.match(/^\/(?:last|nomore)(?:@\w+)?(?:\s+(GS\s?\d))?/i);
+  const closedM = cmdText.match(/^\/closed(?:@\w+)?(?:\s+(GS\s?\d))?(?:\s+(AM|PM|GY))?(?:\s+(\d{4}-\d{2}-\d{2}))?/i);
+  if (message && (fromAllowed || fromOwner) && (lastM || closedM)) {
+    let work: Promise<void>;
+    if (lastM) {
+      const st = (lastM[1] ?? "").replace(/\s/g, "").toUpperCase();
+      work = st ? runLastCommand(chatId, message.message_id, st)
+        : reply(chatId, message.message_id, "Type the station after the command, e.g.  /last GS1  (use it after the final shift report of the shift).");
+    } else {
+      const st = (closedM![1] ?? "").replace(/\s/g, "").toUpperCase();
+      const sh = (closedM![2] ?? "").toUpperCase();
+      work = st && sh ? runClosedCommand(chatId, message.message_id, st, sh, closedM![3] ?? todayManila())
+        : reply(chatId, message.message_id, "Use:  /closed GS2 AM   (add a date like 2026-12-14 if it is not today).");
+    }
+    if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(work);
+    else await work;
+    return new Response("ok", { status: 200 });
+  }
+
   // Allow-list: a photo from any other chat, or in a DM to the bot, is ignored outright —
   // no row, no reply.
-  if (!message?.photo || !ALLOWED_CHAT_IDS.includes(String(chatId))) {
+  if (!message?.photo || !fromAllowed) {
     return new Response("ok", { status: 200 });
   }
 
