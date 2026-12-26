@@ -32,6 +32,10 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk@1.6.0";
+import {
+  alertText, computeShifts, cycles, type CycleRow, lossText, owedText, PRODUCT_ORDER, type RawTransfer, shiftHoursText,
+  shortDate, shouldAlert, summaryAllText, summaryText, type Transfer, transferReplyLine, transferRows,
+} from "../_shared/reports.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -82,7 +86,8 @@ const MODEL = "claude-opus-5";
 // ---------------------------------------------------------------------------
 
 const BOT_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
-const ALLOWED_CHAT_IDS = (Deno.env.get("TELEGRAM_ALLOWED_CHAT_ID") ?? "")
+// Only used to seed telegram_chat_scopes (and as a fallback if that table cannot be read).
+const ENV_CHAT_IDS = (Deno.env.get("TELEGRAM_ALLOWED_CHAT_ID") ?? "")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
@@ -122,6 +127,12 @@ async function tg(method: string, body: unknown): Promise<any> {
 }
 
 async function reply(chatId: number | string, messageId: number, text: string) {
+  if (text.length > 4000) { // Telegram's limit is 4096: split on a line break
+    const cut = text.lastIndexOf("\n", 4000);
+    const at = cut > 0 ? cut : 4000;
+    await reply(chatId, messageId, text.slice(0, at));
+    return reply(chatId, messageId, text.slice(at).trimStart());
+  }
   try {
     await tg("sendMessage", {
       chat_id: chatId,
@@ -134,6 +145,50 @@ async function reply(chatId: number | string, messageId: number, text: string) {
     console.error("reply failed:", e instanceof Error ? e.message : String(e));
   }
 }
+
+// ---------------------------------------------------------------------------
+// Chat scopes: which chats the bot serves, and which station each one belongs to.
+// ---------------------------------------------------------------------------
+
+type Scope = { chat_id: number | string; station_code: string };
+let scopesSeeded = false;
+
+/**
+ * First call after a cold start copies the chat ids already configured as secrets into the table
+ * (existing group = GS1, owners' group = ALL) and stamps older reports with that group's id.
+ * Existing table rows are never changed by this, so edits made there stick.
+ */
+async function loadScopes(): Promise<Scope[]> {
+  const fromEnv: Scope[] = [
+    ...ENV_CHAT_IDS.map((id) => ({ chat_id: id, station_code: "GS1" })),
+    ...(ALERT_CHAT_ID && !ENV_CHAT_IDS.includes(ALERT_CHAT_ID) ? [{ chat_id: ALERT_CHAT_ID, station_code: "ALL" }] : []),
+  ];
+  try {
+    if (!scopesSeeded && fromEnv.length) {
+      const { error } = await adminClient.from("telegram_chat_scopes").upsert(
+        fromEnv.map((s) => ({ ...s, label: s.station_code === "ALL" ? "Owners' group" : "Original shift-report group" })),
+        { onConflict: "chat_id", ignoreDuplicates: true },
+      );
+      if (error) throw new Error(error.message);
+      if (ENV_CHAT_IDS.length) {
+        await adminClient.from(TABLE).update({ telegram_chat_id: ENV_CHAT_IDS[0] }).is("telegram_chat_id", null);
+      }
+      scopesSeeded = true;
+    }
+    const { data, error } = await adminClient.from("telegram_chat_scopes").select("chat_id, station_code").eq("active", true);
+    if (error) throw new Error(error.message);
+    return (data ?? []) as Scope[];
+  } catch (e) {
+    console.error("loadScopes failed, using secrets:", e instanceof Error ? e.message : String(e));
+    return fromEnv;
+  }
+}
+
+/** Message ids repeat between chats, so a report is always looked up by chat AND message. */
+const byMessage = (q: any, chatId: unknown, messageId: number) => {
+  const m = q.eq("telegram_message_id", messageId);
+  return chatId === null || chatId === undefined ? m.is("telegram_chat_id", null) : m.eq("telegram_chat_id", chatId);
+};
 
 /** Download the photo at the highest resolution Telegram kept, as base64. */
 async function downloadPhoto(
@@ -196,6 +251,7 @@ const EXTRACTION_SCHEMA = {
     "prices",
     "dipstick",
     "deliveries",
+    "transfers",
     "hoses",
     "confidence",
     "notes",
@@ -259,6 +315,28 @@ const EXTRACTION_SCHEMA = {
         },
       },
     },
+    transfers: {
+      type: "array",
+      description:
+        "fuel lent to or borrowed from ANOTHER STATION, only if written on the report (Borrow/Hiram/Transfer/Lend/Padala)",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["direction", "other_station", "product", "liters", "value_pesos", "raw_text"],
+        properties: {
+          direction: {
+            type: "string",
+            enum: ["out", "in"],
+            description: "out = fuel left this station for the other one; in = this station received it",
+          },
+          other_station: { type: "string", description: "the other station's name exactly as written, or \"\"" },
+          product: { type: "string", enum: ["Unleaded", "Premium", "Diesel"] },
+          liters: { type: "number", description: "-1 if not written/unreadable" },
+          value_pesos: { type: "number", description: "peso value written on the line; -1 if not written" },
+          raw_text: { type: "string", description: "the whole line exactly as written" },
+        },
+      },
+    },
     hoses: {
       type: "array",
       description: "every hose row under PUMP 1 and PUMP 2",
@@ -314,13 +392,14 @@ const EXTRACTION_PROMPT = [
   "8. The far-right TOTAL SALES column is in PESOS — it is the difference of the two SALES meters, not liters. Record it verbatim in written_total_sales; do not convert it.",
   "9. Each hose row has its own product. Do not assume hose order or that a pump is single-product — read each row's product.",
   "10. If a delivery/unloading of fuel during this shift is written anywhere on the form, record it under deliveries.",
+  "11. Fuel moved between stations is written as a line such as 'Borrow Carissa  P-1000L  65,700' (also Hiram, Transfer, Lend, Padala, usually near the expenses). Record each one under transfers: other_station is the name written (Carissa), product from P/U/D, liters, peso value, and the full line in raw_text. 'Borrow <name>' or 'Hiram <name>' means that station borrowed from THIS one, so direction is out. Use in only when the form clearly says this station received the fuel. Do NOT also put an outgoing transfer under deliveries, and do not change any hose reading because of it.",
   "",
   "ABSENT vs ZERO — this matters more than anything else here:",
   "- For a number field: write -1 if that value is not written, is blank, or is genuinely unreadable. Every real number here (liters, pesos, prices) is always zero or positive, so -1 is never a real reading.",
   "- For a text field (report_date, station, shift, attendant, notes): write \"\" (empty string) if it is not written, is blank, or is genuinely unreadable.",
   "- Use 0 ONLY when the report actually shows a zero (e.g. an unused hose whose beg and end readings are identical).",
   "- Never substitute 0 for a missing dipstick reading or a missing price. A missing dipstick must come back as -1 so it is reported as 'not captured' rather than as 'nothing was sold'.",
-  "- If no delivery is mentioned, return an empty deliveries array — not a zero-liter entry.",
+  "- If no delivery is mentioned, return an empty deliveries array — not a zero-liter entry. The same goes for transfers.",
   "",
   "BEFORE YOU ANSWER, verify your own extraction and fix what fails:",
   "a. For each hose, end_liter should be >= beg_liter and end_sales >= beg_sales (these are cumulative meters that only count up). If you read a decrease, you misread a digit — re-read that row.",
@@ -341,6 +420,7 @@ type RawExtraction = {
   prices: { unleaded: number; premium: number; diesel: number };
   dipstick: Record<string, number>;
   deliveries: Array<{ product: string; liters: number }>;
+  transfers: RawTransfer[];
   hoses: Array<{
     pump: number;
     hose_no: number;
@@ -369,6 +449,7 @@ type Extraction = {
   prices: { unleaded: number | null; premium: number | null; diesel: number | null };
   dipstick: Record<string, number | null>;
   deliveries: Array<{ product: string; liters: number }>;
+  transfers: RawTransfer[];
   hoses: Array<{
     pump: number;
     hose_no: number;
@@ -403,6 +484,7 @@ function normalizeExtraction(raw: RawExtraction): Extraction {
       Object.entries(raw.dipstick ?? {}).map(([k, v]) => [k, numSentinelToNull(v)]),
     ),
     deliveries: raw.deliveries ?? [],
+    transfers: raw.transfers ?? [],
     hoses: (raw.hoses ?? []).map((h) => ({
       pump: h.pump,
       hose_no: h.hose_no,
@@ -523,6 +605,7 @@ type Row = {
   extraction_notes: string | null;
   hose_detail: unknown;
   reported_by: string | null;
+  telegram_chat_id: number | string;
   telegram_message_id: number;
   telegram_file_id: string;
   telegram_photo_link: string | null;
@@ -531,8 +614,10 @@ type Row = {
 function buildRows(x: Extraction, ctx: {
   fileId: string;
   link: string;
+  chatId: number | string;
   messageId: number;
   reportedBy: string;
+  stationFlag: string | null;
 }): Row[] {
   const rows: Row[] = [];
 
@@ -546,7 +631,7 @@ function buildRows(x: Extraction, ctx: {
     // Nothing at all on the report for this product — GS5 has no Diesel tank, for one.
     if (hoses.length === 0 && dipBeg === null && dipEnd === null) continue;
 
-    const flags: string[] = [];
+    const flags: string[] = ctx.stationFlag ? [ctx.stationFlag] : [];
 
     // --- (1) meter liters: the only direct liters measurement on the form ---
     let begMeter = 0;
@@ -654,6 +739,7 @@ function buildRows(x: Extraction, ctx: {
       extraction_notes: x.notes ?? null,
       hose_detail: hoses,
       reported_by: ctx.reportedBy || null,
+      telegram_chat_id: ctx.chatId,
       telegram_message_id: ctx.messageId,
       telegram_file_id: ctx.fileId,
       telegram_photo_link: ctx.link || null,
@@ -782,6 +868,18 @@ function applyCaptionOverrides(x: Extraction, caption: unknown) {
   if (shift) x.shift = shift[0].toUpperCase();
 }
 
+/**
+ * A blank station (the header often only says POWERFILL) takes the group's own station. A written
+ * station that disagrees with the group is kept as written and flagged, never changed.
+ */
+function applyChatStation(x: Extraction, groupStation: string | null): string | null {
+  const written = String(x.station ?? "").toUpperCase().match(/GS\s*-?\s*(\d)/);
+  x.station = written ? "GS" + written[1] : null;
+  if (!groupStation) return null;
+  if (!x.station) { x.station = groupStation; return null; }
+  return x.station === groupStation ? null : `station_mismatch(report ${x.station}, group ${groupStation})`;
+}
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
@@ -805,6 +903,7 @@ const BLOCKING_FLAGS = [
 ];
 const TABLE = "telegram_shift_reconciliation";
 const PENDING = "telegram_pending_photos";
+const TRANSFERS = "telegram_shift_transfers";
 
 // ---------------------------------------------------------------------------
 // BEST-EFFORT MODE. A report is never dropped just because a number is hard to read. The collector works out the
@@ -851,11 +950,11 @@ async function loadPoolCtx(rows: any[]): Promise<PoolCtx> {
     const station = String(rows[0]?.station ?? "").trim().toUpperCase();
     if (!station) return {};
     const { data } = await adminClient.from(TABLE)
-      .select("report_date, shift, product, dip_end_liters, unit_price, telegram_message_id, price_change")
-      .eq("station", station).order("telegram_message_id", { ascending: false }).limit(30);
+      .select("report_date, shift, product, dip_end_liters, unit_price, telegram_chat_id, telegram_message_id, price_change")
+      .eq("station", station).order("created_at", { ascending: false }).limit(30);
     const ctx: PoolCtx = { prevAft: {}, prevPrice: {} };
     for (const d of (data ?? []) as any[]) {
-      if (d.telegram_message_id === rows[0]?.telegram_message_id) continue;
+      if (d.telegram_message_id === rows[0]?.telegram_message_id && String(d.telegram_chat_id) === String(rows[0]?.telegram_chat_id)) continue;
       const sh = String(d.shift ?? "").toUpperCase();
       if (!d.price_change && dateIsPlausible(String(d.report_date ?? "")) && (SHIFT_SEQ as readonly string[]).includes(sh)) {
         const sl = { date: String(d.report_date), shift: sh };
@@ -1020,16 +1119,15 @@ function buildPoolPayload(rows: any[], ctx: PoolCtx = {}): PoolBuild {
   };
 }
 
-async function setPoolStatus(messageId: number, status: string, note: string | null) {
+async function setPoolStatus(chatId: unknown, messageId: number, status: string, note: string | null) {
   try {
-    await adminClient
+    await byMessage(adminClient
       .from(TABLE)
       .update({
         pool_status: status,
         pool_note: note ? note.slice(0, 300) : null,
         pool_sent_at: status === "sent" ? new Date().toISOString() : null,
-      })
-      .eq("telegram_message_id", messageId);
+      }), chatId, messageId);
   } catch (e) {
     console.error("setPoolStatus failed:", e instanceof Error ? e.message : String(e));
   }
@@ -1059,11 +1157,12 @@ async function postToPool(payload: Record<string, unknown>): Promise<{ ok: boole
 async function forwardToPool(rows: any[], messageId: number, quiet = false) {
   try {
     if (!POOL_URL) return;
+    const chatId = rows[0]?.telegram_chat_id ?? null;
     const ctx = await loadPoolCtx(rows);
     const built = buildPoolPayload(rows, ctx);
     const label = `${rows[0]?.station ?? "?"} ${rows[0]?.shift ?? "?"} ${rows[0]?.report_date ?? "?"}`;
     if ("skip" in built) {
-      await setPoolStatus(messageId, "skipped", built.skip);
+      await setPoolStatus(chatId, messageId, "skipped", built.skip);
       if (!quiet) {
         await alertOwner(
           `⚠️ ${label} is logged but NOT added to the pool report: ${built.skip}.\nEnter this shift in the encoder (or re-post a clearer photo) so the pooled stock stays right.`,
@@ -1073,16 +1172,26 @@ async function forwardToPool(rows: any[], messageId: number, quiet = false) {
       return;
     }
     if (built.fix) {   // keep the stored report on the date/shift the sequence gave it
-      try { await adminClient.from(TABLE).update({ report_date: built.fix.date, shift: built.fix.shift }).eq("telegram_message_id", messageId); } catch (_) { /* best effort */ }
+      try {
+        await byMessage(adminClient.from(TABLE).update({ report_date: built.fix.date, shift: built.fix.shift }), chatId, messageId);
+        await adminClient.from(TRANSFERS).update({ report_date: built.fix.date, shift: built.fix.shift })
+          .eq("source_chat_id", chatId).eq("source_message_id", messageId).eq("status", "pending");
+      } catch (_) { /* best effort */ }
+    }
+    // The pool only knows sales and deliveries, so tell the owners when a borrow is inside the meter figure.
+    const { data: moved } = await adminClient.from(TRANSFERS).select("product, liters, from_station, to_station")
+      .eq("source_chat_id", chatId).eq("source_message_id", messageId).neq("status", "rejected");
+    for (const t of moved ?? []) {
+      built.check.push(`${t.product}: ${t.liters} L borrow ${t.from_station ?? "?"} -> ${t.to_station ?? "?"} is not a retail sale - it may be inside the meter total`);
     }
     const r = await postToPool(built.payload);
     if (r.ok) {
-      await setPoolStatus(messageId, "sent", built.check.length ? `to verify: ${built.check.join(" | ")}`.slice(0, 280) : r.note || null);
+      await setPoolStatus(chatId, messageId, "sent", built.check.length ? `to verify: ${built.check.join(" | ")}`.slice(0, 280) : r.note || null);
       if (built.check.length && !quiet) {
         await alertOwner(`⚠️ ${built.payload.station} ${built.payload.shift} ${built.payload.date} is in the pool report using best guesses - please verify against the photo:\n• ${built.check.join("\n• ")}`, true);
       }
     } else {
-      await setPoolStatus(messageId, "failed", r.note);
+      await setPoolStatus(chatId, messageId, "failed", r.note);
       if (!quiet) {
         await alertOwner(
           `⚠️ ${label} is logged but the pool report update failed (${r.note}). It will be retried automatically.`,
@@ -1104,13 +1213,14 @@ async function retryPool(): Promise<number> {
       .order("created_at", { ascending: true })
       .limit(60);
     if (error || !data?.length) return 0;
-    const byMsg = new Map<number, any[]>();
+    const byMsg = new Map<string, any[]>();
     for (const r of data) {
-      const list = byMsg.get(r.telegram_message_id) ?? [];
+      const key = `${r.telegram_chat_id}:${r.telegram_message_id}`;
+      const list = byMsg.get(key) ?? [];
       list.push(r);
-      byMsg.set(r.telegram_message_id, list);
+      byMsg.set(key, list);
     }
-    for (const [id, list] of byMsg) await forwardToPool(list, id, true);
+    for (const list of byMsg.values()) await forwardToPool(list, list[0].telegram_message_id, true);
     return byMsg.size;
   } catch (e) {
     console.error("retryPool failed:", e instanceof Error ? e.message : String(e));
@@ -1122,7 +1232,7 @@ async function retryPool(): Promise<number> {
 // Owner alerts (new private group). Rate-limited so a bad key doesn't spam you.
 // ---------------------------------------------------------------------------
 
-async function alertOwner(text: string, always = false, messageId?: number) {
+async function alertOwner(text: string, always = false, job?: Job) {
   if (!ALERT_CHAT_ID) return;
   try {
     if (!always) {
@@ -1131,11 +1241,12 @@ async function alertOwner(text: string, always = false, messageId?: number) {
       if (data && data.length) return;
     }
     await tg("sendMessage", { chat_id: ALERT_CHAT_ID, text, disable_web_page_preview: true });
-    if (messageId !== undefined) {
+    if (job) {
       await adminClient
         .from(PENDING)
         .update({ alerted_at: new Date().toISOString() })
-        .eq("telegram_message_id", messageId);
+        .eq("chat_id", String(job.chatId))
+        .eq("telegram_message_id", job.messageId);
     }
   } catch (e) {
     console.error("alertOwner failed:", e instanceof Error ? e.message : String(e));
@@ -1182,8 +1293,8 @@ function bestFileId(photo: PhotoSize[]): string {
   }).file_id;
 }
 
-async function alreadyLogged(messageId: number): Promise<boolean> {
-  const { data } = await adminClient.from(TABLE).select("id").eq("telegram_message_id", messageId).limit(1);
+async function alreadyLogged(job: Job): Promise<boolean> {
+  const { data } = await byMessage(adminClient.from(TABLE).select("id"), job.chatId, job.messageId).limit(1);
   return !!(data && data.length);
 }
 
@@ -1196,9 +1307,9 @@ const isPriceChange = (caption: string) => /price\s*-?\s*change|\bPC\b/i.test(ca
 
 /** Which part of the shift is this photo? Price-change photos count 1,2,...; the final photo is the one after. */
 async function segmentFor(r: any, pc: boolean, caption: string): Promise<number> {
-  const { data } = await adminClient.from(TABLE).select("telegram_message_id")
+  const { data } = await adminClient.from(TABLE).select("telegram_chat_id, telegram_message_id")
     .eq("station", r.station).eq("report_date", r.report_date).eq("shift", r.shift).eq("price_change", true);
-  const n = new Set((data ?? []).map((d: any) => d.telegram_message_id)).size;
+  const n = new Set((data ?? []).map((d: any) => `${d.telegram_chat_id}:${d.telegram_message_id}`)).size;
   if (pc) {
     const m = (caption || "").match(/price\s*-?\s*change\s*#?\s*(\d)/i);
     return m ? Math.max(1, parseInt(m[1], 10)) : n + 1;
@@ -1207,29 +1318,71 @@ async function segmentFor(r: any, pc: boolean, caption: string): Promise<number>
 }
 
 /** Download -> read with Claude -> insert. Throws on ANY failure (caller queues it). */
-async function runReport(job: Job): Promise<{ extraction: Extraction; rows: Row[] }> {
+async function runReport(job: Job): Promise<{ extraction: Extraction; rows: Row[]; extra: string }> {
   const { base64, mediaType, fileId } = await downloadPhoto(job.photo);
   const extraction = await extractReport(base64, mediaType);
   applyCaptionOverrides(extraction, job.caption);
+  const scope = (await loadScopes()).find((s) => String(s.chat_id) === String(job.chatId));
+  const groupStation = scope && scope.station_code !== "ALL" ? scope.station_code : null;
+  const stationFlag = applyChatStation(extraction, groupStation);
   const rows = buildRows(extraction, {
     fileId,
     link: job.link,
+    chatId: job.chatId,
     messageId: job.messageId,
     reportedBy: job.reportedBy,
+    stationFlag,
   });
   // Idempotent: Telegram re-deliveries / retries must never create duplicate rows.
   if (rows.length > 0) {
     const pc = isPriceChange(job.caption);
-    if (!(await alreadyLogged(job.messageId))) {
+    if (!(await alreadyLogged(job))) {
       const seg = await segmentFor(rows[0], pc, job.caption);
       for (const r of rows as any[]) { r.price_change = pc; r.seg = seg; }
       await insertRows(rows);
     } else {
-      const { data } = await adminClient.from(TABLE).select("seg, price_change").eq("telegram_message_id", job.messageId).limit(1);
+      const { data } = await byMessage(adminClient.from(TABLE).select("seg, price_change"), job.chatId, job.messageId).limit(1);
       for (const r of rows as any[]) { r.price_change = data?.[0]?.price_change ?? pc; r.seg = data?.[0]?.seg ?? 1; }
     }
   }
-  return { extraction, rows };
+  const moved = await recordTransfers(job, extraction);
+  const notes = moved.map(transferReplyLine);
+  if (stationFlag) notes.push(`⚠️ Report says ${extraction.station} but this is the ${groupStation} group. Kept as ${extraction.station} - please check.`);
+  return { extraction, rows, extra: notes.length ? "\n" + notes.join("\n") : "" };
+}
+
+/** Saves borrow lines as PENDING only; a person confirms them in Sales Admin. Never fails the report. */
+async function recordTransfers(job: Job, x: Extraction): Promise<Transfer[]> {
+  if (!x.transfers?.length) return [];
+  let aliases: Record<string, string> = {};
+  try {
+    const { data } = await adminClient.from("station_aliases").select("alias, station_code");
+    aliases = Object.fromEntries((data ?? []).map((a: any) => [a.alias, a.station_code]));
+  } catch (e) {
+    console.error("station_aliases failed:", e instanceof Error ? e.message : String(e));
+  }
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(x.report_date ?? "") && !isNaN(Date.parse(x.report_date!)) ? x.report_date : null;
+  const found = transferRows(x.transfers, x.station, aliases)
+    .map((t) => ({ ...t, report_date: date, shift: x.shift ? x.shift.toUpperCase() : null }));
+  for (const t of found) {
+    try {
+      // The same sheet re-posted, or the other station's sheet, describes the same fuel: keep one row.
+      if (date && t.shift && t.from_station && t.to_station) {
+        const { data: same } = await adminClient.from(TRANSFERS).select("id").eq("report_date", date).eq("shift", t.shift)
+          .eq("from_station", t.from_station).eq("to_station", t.to_station).eq("product", t.product).eq("liters", t.liters)
+          .neq("status", "rejected").limit(1);
+        if (same?.length) continue;
+      }
+      const { error } = await adminClient.from(TRANSFERS).upsert(
+        { ...t, source_chat_id: job.chatId, source_message_id: job.messageId },
+        { onConflict: "source_chat_id,source_message_id,product,liters", ignoreDuplicates: true },
+      );
+      if (error) console.error("transfer insert failed:", error.message);
+    } catch (e) {
+      console.error("recordTransfers failed:", e instanceof Error ? e.message : String(e));
+    }
+  }
+  return found;
 }
 
 async function enqueue(job: Job, err: string) {
@@ -1247,7 +1400,7 @@ async function enqueue(job: Job, err: string) {
         last_attempt_at: new Date().toISOString(),
         done_at: null,
       },
-      { onConflict: "telegram_message_id" },
+      { onConflict: "chat_id,telegram_message_id" },
     );
     if (error) console.error("enqueue failed:", error.message);
   } catch (e) {
@@ -1268,7 +1421,7 @@ async function handleFailure(job: Job, e: unknown) {
     await alertOwner(
       "🔑 SHIFT REPORT BOT: the Anthropic API key was rejected (401).\nEvery photo is being SAVED and will be logged automatically once the key works — nothing is lost.\nFix: create a new key (Expires: Never) and replace the ANTHROPIC_API_KEY secret in Supabase, then send /retry in this group.",
       false,
-      job.messageId,
+      job,
     );
   } else {
     await reply(
@@ -1279,7 +1432,7 @@ async function handleFailure(job: Job, e: unknown) {
     await alertOwner(
       `⚠️ SHIFT REPORT BOT: could not read a report photo${job.reportedBy ? " from " + job.reportedBy : ""}.\nIt is saved and will be retried automatically (up to ${MAX_ATTEMPTS} tries).\nError: ${msg.slice(0, 200)}`,
       false,
-      job.messageId,
+      job,
     );
   }
 }
@@ -1336,7 +1489,7 @@ async function recordAttendance(rows: any[]) {
 
 async function processPhoto(message: any) {
   const job = jobFromMessage(message);
-  let res: { extraction: Extraction; rows: Row[] };
+  let res: { extraction: Extraction; rows: Row[]; extra: string };
   try {
     res = await runReport(job);
   } catch (e) {
@@ -1356,9 +1509,10 @@ async function processPhoto(message: any) {
     const pcNote = r0?.price_change
       ? `💲 PRICE-CHANGE report (part ${r0.seg}) logged. When the shift ends, send the normal end-of-shift report as usual.\n\n`
       : "";
-    await reply(job.chatId, job.messageId, pcNote + buildReplyText(res.extraction, res.rows));
+    await reply(job.chatId, job.messageId, pcNote + buildReplyText(res.extraction, res.rows) + res.extra);
     await forwardToPool(res.rows, job.messageId);
     await recordAttendance(res.rows);
+    await checkLoss(job.chatId, res.extraction.station);
     await drainQueue(false); // the key just worked: clear anything that was waiting
   } catch (e) {
     console.error("post-save steps failed:", e instanceof Error ? e.message : String(e));
@@ -1408,9 +1562,10 @@ async function drainQueue(force: boolean): Promise<{ done: number; failed: numbe
         if (res.rows.length === 0) {
           await reply(job.chatId, job.messageId, "⚠️ Retried this photo but found no pump or dipstick figures on it. Please re-post a clearer shot.");
         } else {
-          await reply(job.chatId, job.messageId, "✅ Logged (retried)\n" + buildReplyText(res.extraction, res.rows));
+          await reply(job.chatId, job.messageId, "✅ Logged (retried)\n" + buildReplyText(res.extraction, res.rows) + res.extra);
           await forwardToPool(res.rows, job.messageId);
           await recordAttendance(res.rows);
+          await checkLoss(job.chatId, res.extraction.station);
         }
       } catch (e) {
         out.failed++;
@@ -1440,10 +1595,96 @@ async function countWaiting(): Promise<number> {
 
 const todayManila = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
 
+// ---------------------------------------------------------------------------
+// /summary and /loss: read-only, for allow-listed chats.
+// ---------------------------------------------------------------------------
+
+async function rowsOf(q: any): Promise<any[]> {
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+
+async function runSummaryCommand(chatId: number | string, messageId: number, arg: string, scopeStation: string) {
+  try {
+    const all = arg === "ALL" || (!arg && scopeStation === "ALL");
+    const branches = (await rowsOf(adminClient.from("branches").select("id, code").like("code", "GS%").order("code")));
+    const products = await rowsOf(adminClient.from("fuel_products").select("id, name"));
+    const current = await rowsOf(adminClient.from("fuel_delivery_stock_reconciliation").select("*").eq("is_current_batch", true));
+    const station = arg && arg !== "ALL" ? arg : scopeStation;
+    if (!all && !branches.some((b) => b.code === station)) return await reply(chatId, messageId, `I don't know station ${station}.`);
+    const rowsFor = (code: string): CycleRow[] => {
+      const id = branches.find((b) => b.code === code)?.id;
+      return current.filter((r) => r.branch_id === id)
+        .map((r) => ({ ...r, product: products.find((p) => p.id === r.product_id)?.name ?? "?" }))
+        .sort((a, b) => PRODUCT_ORDER.indexOf(a.product) - PRODUCT_ORDER.indexOf(b.product));
+    };
+    const codes = branches.map((b) => b.code as string);
+    const text = all
+      ? summaryAllText(codes, Object.fromEntries(codes.map((c) => [c, rowsFor(c)])))
+      : summaryText(station, rowsFor(station));
+    const pools = (await rowsOf(adminClient.rpc("fn_supplier_pool_owed"))).filter((p) => all || p.station_codes.includes(station));
+    await reply(chatId, messageId, [text, ...pools.map(owedText)].join("\n\n"));
+  } catch (e) {
+    console.error("/summary failed:", e instanceof Error ? e.message : String(e));
+    await reply(chatId, messageId, "⚠️ Could not read the summary just now. Try again in a minute.");
+  }
+}
+
+/** Since the station's last recorded delivery, or the last 14 days when there is none. */
+async function lossFor(station: string, range?: { from: string; to: string }) {
+  const last = (await rowsOf(adminClient.from("fuel_deliveries").select("delivery_date, branches!inner(code)")
+    .eq("branches.code", station).order("delivery_date", { ascending: false }).limit(1)))[0]?.delivery_date as string | undefined;
+  const from = range?.from ?? last ?? addDay(todayManilaStr(), -14);
+  const to = range?.to ?? todayManilaStr();
+  const rows = await rowsOf(adminClient.from(TABLE)
+    .select("report_date, station, shift, attendant, product, seg, meter_sold_liters, unit_price, dip_beg_liters, dip_end_liters, delivered_liters, flags, hose_detail, telegram_message_id, created_at")
+    .eq("station", station).gte("report_date", from).lte("report_date", to).order("created_at", { ascending: false }).limit(1000));
+  const transfers = await rowsOf(adminClient.from(TRANSFERS)
+    .select("report_date, shift, from_station, to_station, product, liters, value_pesos, raw_text, status")
+    .neq("status", "rejected").gte("report_date", from).lte("report_date", to));
+  const res = computeShifts(rows, transfers, station, from, to);
+  const label = range ? `${shortDate(from)} to ${shortDate(to)}`
+    : last ? `Since last delivery (${shortDate(last)})` : `Last 14 days (no delivery recorded), from ${shortDate(from)}`;
+  return { res, cyc: cycles(res.lines), from, label, cycleKey: last ?? "rolling" };
+}
+
+async function runLossCommand(chatId: number | string, messageId: number, station: string, range?: { from: string; to: string }) {
+  try {
+    const { res, cyc, label } = await lossFor(station, range);
+    const hours = await rowsOf(adminClient.from("shift_templates")
+      .select("shift_label, scheduled_time_in, scheduled_time_out, branches!inner(code)").eq("branches.code", station));
+    await reply(chatId, messageId, lossText(station, res, cyc, label, shiftHoursText(hours)));
+  } catch (e) {
+    console.error("/loss failed:", e instanceof Error ? e.message : String(e));
+    await reply(chatId, messageId, "⚠️ Could not work out the figures just now. Try again in a minute.");
+  }
+}
+
+/** After each logged report: tell the group when a product's running difference reaches the limit. Never throws. */
+async function checkLoss(chatId: number | string, station: string | null) {
+  try {
+    if (!station) return;
+    const { cyc, from, cycleKey } = await lossFor(station);
+    const prev = await rowsOf(adminClient.from("telegram_loss_alerts").select("*").eq("station_code", station));
+    const due = cyc.filter((c) => shouldAlert(c, prev.find((p) => p.product === c.product), cycleKey));
+    for (const c of cyc.filter((x) => !x.breached)) {
+      await adminClient.from("telegram_loss_alerts").delete().eq("station_code", station).eq("product", c.product);
+    }
+    if (!due.length) return;
+    await tg("sendMessage", { chat_id: chatId, text: alertText(station, from, due) });
+    await adminClient.from("telegram_loss_alerts").upsert(due.map((c) => ({
+      station_code: station, product: c.product, cycle_key: cycleKey, alerted_variance: c.variance, alerted_at: new Date().toISOString(),
+    })));
+  } catch (e) {
+    console.error("checkLoss failed:", e instanceof Error ? e.message : String(e));
+  }
+}
+
 /** /last GS1 -- "no other station to follow": the pool marks every station that has not reported as closed. */
 async function runLastCommand(chatId: number | string, messageId: number, station: string) {
   const { data } = await adminClient.from(TABLE).select("report_date, shift, telegram_message_id")
-    .eq("station", station).eq("price_change", false).order("telegram_message_id", { ascending: false }).limit(1);
+    .eq("station", station).eq("price_change", false).order("created_at", { ascending: false }).limit(1);
   const last = data?.[0];
   if (!last) { await reply(chatId, messageId, `I have no report from ${station} yet. Post its shift report photo first, then send /last ${station}.`); return; }
   const r = await postToPool({ closeout: true, station, date: last.report_date, shift: last.shift });
@@ -1501,23 +1742,42 @@ Deno.serve(async (req: Request) => {
   const message = update.message ?? update.channel_post ?? update.edited_message ?? null;
   const chatId = message?.chat?.id;
 
-  // Setup aid, available ONLY until the allow-list is configured: this is how the group's
-  // chat.id gets discovered without fishing through getUpdates. Once
-  // TELEGRAM_ALLOWED_CHAT_ID is set, the bot never answers outside the allow-list.
-  if (ALLOWED_CHAT_IDS.length === 0) {
-    const text = String(message?.text ?? "");
-    if (message && /^\/(id|start|chatid)/.test(text)) {
-      await reply(
-        chatId,
-        message.message_id,
-        `This chat's id is: ${chatId}\n\nSet it as the TELEGRAM_ALLOWED_CHAT_ID secret to start collecting shift reports here.`,
-      );
-    }
+  // /id works in any chat, listed or not: it is how a new group's id is found before it is added
+  // to telegram_chat_scopes. Everything else needs a listed, active chat.
+  const cmdText = String(message?.text ?? "");
+  if (message && /^\/id(@\w+)?\s*$/i.test(cmdText)) {
+    await reply(chatId, message.message_id, `This chat's id is: ${chatId}`);
+    return new Response("ok", { status: 200 });
+  }
+  if (!message) return new Response("ok", { status: 200 });
+
+  const scope = (await loadScopes()).find((s) => String(s.chat_id) === String(chatId));
+  if (!scope) return new Response("ok", { status: 200 });
+  const fromOwner = scope.station_code === "ALL";
+  const fromAllowed = !fromOwner;
+
+  // Telegram gives a group a new id when it is upgraded to a supergroup: follow it.
+  if (message.migrate_to_chat_id) {
+    const { error } = await adminClient.from("telegram_chat_scopes")
+      .update({ chat_id: message.migrate_to_chat_id }).eq("chat_id", chatId);
+    if (error) console.error("chat migration failed:", error.message);
     return new Response("ok", { status: 200 });
   }
 
-  const fromAllowed = ALLOWED_CHAT_IDS.includes(String(chatId));
-  const fromOwner = !!ALERT_CHAT_ID && String(chatId) === ALERT_CHAT_ID;
+  const summaryM = cmdText.match(/^\/summary(?:@\w+)?(?:\s+(GS\s?\d|all))?\s*$/i);
+  const lossM = cmdText.match(/^\/loss(?:@\w+)?(?:\s+(GS\s?\d))?(?:\s+(\d{4}-\d{2}-\d{2})\s+(\d{4}-\d{2}-\d{2}))?\s*$/i);
+  if (summaryM || lossM) {
+    const arg = ((summaryM ?? lossM)![1] ?? "").replace(/\s/g, "").toUpperCase();
+    const station = arg || scope.station_code;
+    const work = summaryM
+      ? runSummaryCommand(chatId, message.message_id, arg, scope.station_code)
+      : station === "ALL"
+      ? reply(chatId, message.message_id, "Type the station after the command, e.g.  /loss GS1")
+      : runLossCommand(chatId, message.message_id, station, lossM![2] ? { from: lossM![2], to: lossM![3] } : undefined);
+    if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(work);
+    else await work;
+    return new Response("ok", { status: 200 });
+  }
 
   // /retry — from the shift-report group or the owner's private group.
   if (message && (fromAllowed || fromOwner) && /^\/retry(@\w+)?\b/i.test(String(message.text ?? ""))) {
@@ -1528,7 +1788,6 @@ Deno.serve(async (req: Request) => {
   }
 
   // /last GS1  and  /closed GS2 AM [date] -- same two groups as /retry.
-  const cmdText = String(message?.text ?? "");
   const lastM = cmdText.match(/^\/(?:last|nomore)(?:@\w+)?(?:\s+(GS\s?\d))?/i);
   const closedM = cmdText.match(/^\/closed(?:@\w+)?(?:\s+(GS\s?\d))?(?:\s+(AM|PM|GY))?(?:\s+(\d{4}-\d{2}-\d{2}))?/i);
   if (message && (fromAllowed || fromOwner) && (lastM || closedM)) {
