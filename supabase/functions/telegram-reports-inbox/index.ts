@@ -15,9 +15,17 @@
 // only ever happens through sales-admin.html's own normal Dispensing form, client-side,
 // going through every existing trigger/validation/Day-Close-gate exactly as a
 // hand-typed entry would. Pre-fill only; this function cannot write a sale.
+//
+// Two later additions:
+//   * Branch transfers ("Borrow"): lists pending rows and, only when a person presses Confirm,
+//     calls fn_confirm_branch_transfer (inventory + fuel_branch_transfers in one transaction).
+//   * delivery_confirmed: after Sales Admin saves a delivery, posts the cycle that just ended to the
+//     station's group. This one checks the caller's own sign-in and branch role instead of the PIN,
+//     because the delivery screens are not PIN-gated. It can only post figures read from the database.
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { type CycleRow, cycleBlock, PRODUCT_ORDER, shortDate } from "../_shared/reports.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -74,6 +82,7 @@ type ReconRow = {
   extraction_notes: string | null;
   hose_detail: unknown;
   reported_by: string | null;
+  telegram_chat_id: number | null;
   telegram_message_id: number;
   telegram_file_id: string;
   telegram_photo_link: string | null;
@@ -84,18 +93,21 @@ type ReconRow = {
 
 /** Groups the per-product rows for one photo back into one report object. */
 function groupByReport(rows: ReconRow[]) {
-  const byMsg = new Map<number, ReconRow[]>();
+  const byMsg = new Map<string, ReconRow[]>(); // message ids repeat between chats
   for (const r of rows) {
-    const list = byMsg.get(r.telegram_message_id) ?? [];
+    const key = `${r.telegram_chat_id ?? ""}:${r.telegram_message_id}`;
+    const list = byMsg.get(key) ?? [];
     list.push(r);
-    byMsg.set(r.telegram_message_id, list);
+    byMsg.set(key, list);
   }
   return [...byMsg.entries()]
     .sort(([, a], [, b]) => (b[0].created_at > a[0].created_at ? 1 : -1))
-    .map(([telegram_message_id, productRows]) => {
+    .map(([report_key, productRows]) => {
       const first = productRows[0];
       return {
-        telegram_message_id,
+        report_key,
+        telegram_chat_id: first.telegram_chat_id,
+        telegram_message_id: first.telegram_message_id,
         report_date: first.report_date,
         station: first.station,
         shift: first.shift,
@@ -171,15 +183,117 @@ async function handleMarkImported(body: any) {
   const importedBy = typeof body.imported_by === "string" && body.imported_by.trim() ? body.imported_by.trim() : null;
   const linkedEntryIds = Array.isArray(body.linked_entry_ids) ? body.linked_entry_ids : [];
 
-  const { data, error } = await adminClient
+  let query = adminClient
     .from("telegram_shift_reconciliation")
     .update({ imported_at: new Date().toISOString(), imported_by: importedBy, linked_entry_ids: linkedEntryIds })
     .eq("telegram_message_id", telegramMessageId)
-    .is("imported_at", null)
-    .select("id");
+    .is("imported_at", null);
+  // A page opened before this column existed sends no chat id; then the message id alone is used, as before.
+  if (body.telegram_chat_id === null) query = query.is("telegram_chat_id", null);
+  else if (body.telegram_chat_id !== undefined) query = query.eq("telegram_chat_id", Number(body.telegram_chat_id));
+  const { data, error } = await query.select("id");
 
   if (error) return json({ error: error.message }, 500);
   return json({ ok: true, rows_updated: (data ?? []).length });
+}
+
+// ---------------------------------------------------------------------------
+// Branch transfers ("Borrow")
+// ---------------------------------------------------------------------------
+
+async function handleListTransfers() {
+  const [pending, states] = await Promise.all([
+    adminClient.from("telegram_shift_transfers").select("*").eq("status", "pending")
+      .order("report_date", { ascending: false }).order("created_at", { ascending: false }).limit(100),
+    adminClient.from("fuel_inventory_state").select("current_liters, current_wac, branches(code), fuel_products(name)"),
+  ]);
+  const error = pending.error ?? states.error;
+  if (error) return json({ error: error.message }, 500);
+  // "GS1|Premium" -> the sender's current average cost, offered as the default cost per liter.
+  const stock: Record<string, { liters: number; wac: number }> = {};
+  for (const s of (states.data ?? []) as any[]) {
+    stock[`${s.branches?.code}|${s.fuel_products?.name}`] = { liters: s.current_liters, wac: s.current_wac };
+  }
+  return json({ transfers: pending.data ?? [], stock });
+}
+
+async function handleConfirmTransfer(body: any) {
+  const { data, error } = await adminClient.rpc("fn_confirm_branch_transfer", {
+    p_pending_id: body.id ?? null,
+    p_from_code: body.from_station,
+    p_to_code: body.to_station,
+    p_product: body.product,
+    p_liters: Number(body.liters),
+    p_date: body.date || null,
+    p_cost_per_liter: Number(body.cost_per_liter),
+    p_by: typeof body.by === "string" ? body.by.slice(0, 200) : null,
+  });
+  if (error) return json({ error: error.message }, 400);
+  return json({ ok: true, transfer_id: data });
+}
+
+async function handleRejectTransfer(body: any) {
+  if (typeof body.id !== "string") return json({ error: "id required" }, 400);
+  const { data, error } = await adminClient.from("telegram_shift_transfers")
+    .update({ status: "rejected" }).eq("id", body.id).eq("status", "pending").select("id");
+  if (error) return json({ error: error.message }, 500);
+  return data?.length ? json({ ok: true }) : json({ error: "This transfer is no longer pending." }, 409);
+}
+
+// ---------------------------------------------------------------------------
+// Cycle summary to the station's group once a delivery is saved
+// ---------------------------------------------------------------------------
+
+async function handleDeliveryConfirmed(req: Request, body: any) {
+  const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const { data: auth } = await adminClient.auth.getUser(jwt);
+  if (!auth?.user) return json({ error: "Sign in first." }, 401);
+  if (typeof body.trip_id !== "string") return json({ error: "trip_id required" }, 400);
+
+  const { data: roles } = await adminClient.from("user_branch_roles").select("role, branch_id").eq("user_id", auth.user.id);
+  const isOwner = (roles ?? []).some((r) => r.role === "owner" && r.branch_id === null);
+  const { data: visits, error } = await adminClient.from("delivery_visits")
+    .select("id, branch_id, visit_date, branches(code), fuel_deliveries(id, product_id)").eq("trip_id", body.trip_id);
+  if (error) return json({ error: error.message }, 500);
+
+  let posted = 0;
+  for (const v of (visits ?? []) as any[]) {
+    if (!isOwner && !(roles ?? []).some((r) => r.branch_id === v.branch_id)) continue;
+    const { data: chats } = await adminClient.from("telegram_chat_scopes").select("chat_id")
+      .eq("station_code", v.branches?.code).eq("active", true);
+    if (!chats?.length) continue;
+
+    // The view lists deliveries newest first, so the ended cycle is the row right after the new one.
+    const { data: hist } = await adminClient.from("fuel_delivery_stock_reconciliation").select("*").eq("branch_id", v.branch_id);
+    const { data: order } = await adminClient.from("fuel_deliveries").select("id, product_id, fuel_products(name)")
+      .eq("branch_id", v.branch_id).order("delivery_date", { ascending: false }).order("created_at", { ascending: false });
+    const ended: CycleRow[] = [];
+    for (const d of v.fuel_deliveries ?? []) {
+      const same = ((order ?? []) as any[]).filter((o) => o.product_id === d.product_id);
+      const prev = same[same.findIndex((o) => o.id === d.id) + 1];
+      const row = prev && (hist ?? []).find((h) => h.delivery_id === prev.id);
+      if (row) ended.push({ ...row, product: prev.fuel_products?.name ?? "?" });
+    }
+    if (!ended.length) continue; // first delivery ever recorded: no cycle has ended yet
+
+    const { error: claimed } = await adminClient.from("telegram_cycle_posts").insert({ visit_id: v.id });
+    if (claimed) continue; // already posted
+    ended.sort((a, b) => PRODUCT_ORDER.indexOf(a.product) - PRODUCT_ORDER.indexOf(b.product));
+    const text = [`🚚 New delivery at ${v.branches.code} (${shortDate(v.visit_date)}). The cycle that just ended:`, ...ended.map(cycleBlock)].join("\n\n");
+    let ok = false;
+    for (const c of chats) {
+      const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: c.chat_id, text }),
+      }).then((r) => r.json()).catch(() => null);
+      if (res?.ok) ok = true;
+      else console.error("cycle post failed:", res?.description ?? "network error");
+    }
+    if (ok) posted++;
+    else await adminClient.from("telegram_cycle_posts").delete().eq("visit_id", v.id);
+  }
+  return json({ ok: true, posted });
 }
 
 Deno.serve(async (req: Request) => {
@@ -193,6 +307,8 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Invalid JSON" }, 400);
   }
 
+  if (body?.action === "delivery_confirmed") return handleDeliveryConfirmed(req, body);
+
   const pinOk = await checkPin(body?.pin);
   if (!pinOk) return json({ error: "Incorrect or missing PIN." }, 403);
 
@@ -203,6 +319,12 @@ Deno.serve(async (req: Request) => {
       return handlePhoto(body);
     case "mark_imported":
       return handleMarkImported(body);
+    case "list_transfers":
+      return handleListTransfers();
+    case "confirm_transfer":
+      return handleConfirmTransfer(body);
+    case "reject_transfer":
+      return handleRejectTransfer(body);
     default:
       return json({ error: "Unknown action" }, 400);
   }

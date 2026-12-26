@@ -626,6 +626,19 @@
         <div class="msg" id="xfMsg"></div>
       </div>
       <div class="card">
+        <h2>Branch Transfers ("Borrow") — To Confirm</h2>
+        <p class="small">Borrow lines read from shift-report photos. Nothing is saved until you press Confirm. Check each value against the paper first. The peso value on paper is the pump price and is shown for reference only; cost per liter defaults to the sending station's current average cost.</p>
+        <div id="btLock">
+          <div class="pw-toggle-wrap"><input type="password" id="btPin" placeholder="Admin PIN" onkeydown="if(event.key==='Enter')btUnlock()"></div>
+          <button onclick="btUnlock()">Unlock</button>
+        </div>
+        <div id="btContent" style="display:none;">
+          <div id="btRows"></div>
+          <button onclick="btAddManual()">+ Add a transfer not on Telegram</button>
+        </div>
+        <div class="msg" id="btMsg"></div>
+      </div>
+      <div class="card">
         <h2>Recent Transfers</h2>
         <table id="transfersTable"><thead><tr><th>Date</th><th>Product</th><th>From</th><th>To</th><th>Liters</th><th>Cost/L Used</th></tr></thead><tbody></tbody></table>
       </div>
@@ -1456,6 +1469,7 @@ async function confirmOrderDelivery() {
     });
     if (error) { msg.textContent = "Error: " + error.message; msg.className = "msg err"; return; }
     msg.textContent = "Delivery confirmed."; msg.className = "msg ok";
+    notifyDeliveryCycle(ocCurrentTripId);
     cancelOrderConfirm();
     await loadPendingOrderConfirmations();
     await loadDeliveries();
@@ -2241,13 +2255,138 @@ async function saveDebtPayment() {
   loadDebtTab();
 }
 
+// ---- Branch Transfers panel (pending "Borrow" rows, through the PIN-gated Edge Function) ----
+let btTransfers = [];
+let btStock = {};
+
+function btSay(text, ok) {
+  const el = document.getElementById("btMsg");
+  el.textContent = text; el.className = "msg " + (ok ? "ok" : "err");
+}
+
+async function btUnlock() {
+  const before = tgPin;
+  tgPin = document.getElementById("btPin").value.trim();
+  if (!(await btLoad())) tgPin = before;
+}
+
+async function btLoad() {
+  try {
+    const data = await tgCallJson("list_transfers");
+    btTransfers = data.transfers || [];
+    btStock = data.stock || {};
+    document.getElementById("btLock").style.display = "none";
+    document.getElementById("btContent").style.display = "block";
+    btSay("", true);
+    btRender();
+    return true;
+  } catch (e) { btSay(e.message, false); return false; }
+}
+
+function btAddManual() {
+  btKeepTyped();
+  btTransfers.push({ id: null, product: "Premium", report_date: todayIso() });
+  btRender();
+}
+
+function btRender() {
+  const stations = branches.filter(b => /^GS\d+$/.test(b.code)).map(b => b.code);
+  const opts = (list, val) => `<option value="">Pick…</option>` + list.map(x => `<option ${x === val ? "selected" : ""}>${tgEsc(x)}</option>`).join("");
+  document.getElementById("btRows").innerHTML = btTransfers.map((t, i) => `
+    <div class="tg-report-card" style="cursor:default;">
+      ${t.id
+        ? `<div class="small">${tgEsc(t.report_date || "date?")} ${tgEsc(t.shift || "")} · msg ${tgEsc(t.source_message_id ?? "—")} · on paper: "${tgEsc(t.raw_text || "—")}"${t.value_pesos ? ` · ${peso(t.value_pesos)} at pump price (reference only)` : ""}</div>
+           ${!t.to_station || !t.from_station ? `<div class="small" style="color:var(--orange)">⚠️ Unknown destination — pick the station.</div>` : ""}`
+        : `<div class="small">Manual entry</div>`}
+      <div class="row">
+        <div><label>From</label><select id="btFrom_${i}" onchange="btFillCost(${i})">${opts(stations, t.from_station)}</select></div>
+        <div><label>To</label><select id="btTo_${i}">${opts(stations, t.to_station)}</select></div>
+        <div><label>Product</label><select id="btProduct_${i}" onchange="btFillCost(${i})">${opts(["Diesel", "Premium", "Unleaded"], t.product)}</select></div>
+      </div>
+      <div class="row">
+        <div><label>Liters</label><input type="number" step="0.01" id="btLiters_${i}" value="${tgEsc(t.liters ?? "")}"></div>
+        <div><label>Date</label><input type="date" id="btDate_${i}" value="${tgEsc(t.report_date || "")}"></div>
+        <div><label>Cost per Liter</label><input type="number" step="0.0001" id="btCost_${i}" value="${tgEsc(t.cost ?? "")}"></div>
+      </div>
+      <div class="small" id="btHint_${i}"></div>
+      <button id="btConfirm_${i}" onclick="btConfirm(${i})">Confirm Transfer</button>
+      <button onclick="btDiscard(${i})">${t.id ? "Not a transfer" : "Remove"}</button>
+    </div>`).join("") || `<p class="small">Nothing waiting.</p>`;
+  btTransfers.forEach((t, i) => btFillCost(i, t.cost !== undefined));
+}
+
+function btKeepTyped() {
+  btTransfers = btTransfers.map((t, i) => {
+    const v = (f) => document.getElementById(`bt${f}_${i}`)?.value;
+    return document.getElementById(`btFrom_${i}`)
+      ? { ...t, from_station: v("From"), to_station: v("To"), product: v("Product"), liters: v("Liters"), report_date: v("Date"), cost: v("Cost") }
+      : t;
+  });
+}
+
+function btFillCost(i, keep) {
+  const from = document.getElementById(`btFrom_${i}`).value, product = document.getElementById(`btProduct_${i}`).value;
+  const s = btStock[`${from}|${product}`];
+  if (!keep) document.getElementById(`btCost_${i}`).value = s && Number(s.wac) > 0 ? s.wac : "";
+  document.getElementById(`btHint_${i}`).textContent = !from || !product ? ""
+    : `${from} ${product} in the system: ${liters(s ? s.liters : 0)}` + (s && Number(s.wac) > 0 ? "" : ". No average cost recorded yet, so type the cost.");
+}
+
+async function btConfirm(i) {
+  btKeepTyped();
+  const t = btTransfers[i];
+  if (!t.from_station || !t.to_station || !t.product || !t.report_date || !(Number(t.liters) > 0) || !(Number(t.cost) > 0)) {
+    btSay("Fill in both stations, product, liters, date and cost per liter.", false); return;
+  }
+  if (t.from_station === t.to_station) { btSay("Sending and receiving station must be different.", false); return; }
+  const btn = document.getElementById(`btConfirm_${i}`);
+  btn.disabled = true;
+  try {
+    await tgCallJson("confirm_transfer", {
+      id: t.id, from_station: t.from_station, to_station: t.to_station, product: t.product,
+      liters: t.liters, date: t.report_date, cost_per_liter: t.cost, by: currentUserEmail
+    });
+    btTransfers.splice(i, 1);
+    btRender();
+    btSay("Transfer saved.", true);
+    loadTransfersTable();
+  } catch (e) { btSay(e.message, false); btn.disabled = false; }
+}
+
+async function btDiscard(i) {
+  btKeepTyped();
+  try {
+    if (btTransfers[i].id) await tgCallJson("reject_transfer", { id: btTransfers[i].id });
+    btTransfers.splice(i, 1);
+    btRender();
+    btSay("", true);
+  } catch (e) { btSay(e.message, false); }
+}
+
+/** Tells the station's Telegram group how the cycle that just ended went. Never affects the saved delivery. */
+async function notifyDeliveryCycle(tripId) {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const res = await fetch(TG_INBOX_FN, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + (data.session?.access_token || "") },
+      body: JSON.stringify({ action: "delivery_confirmed", trip_id: tripId })
+    });
+    if (!res.ok) console.warn("Telegram cycle summary not posted: HTTP " + res.status);
+  } catch (e) { console.warn("Telegram cycle summary not posted:", e); }
+}
+
 async function loadTransfersTab() {
   const branchOpts = branches.map(b => `<option value="${b.id}">${b.code} — ${b.name}</option>`).join("");
   document.getElementById("xfFromBranch").innerHTML = branchOpts;
   document.getElementById("xfToBranch").innerHTML = branchOpts;
   document.getElementById("xfProduct").innerHTML = products.map(p => `<option value="${p.id}">${p.code}</option>`).join("");
   if (!document.getElementById("xfDate").value) document.getElementById("xfDate").value = todayIso();
+  if (tgPin) { btKeepTyped(); if (!btTransfers.some(t => !t.id)) btLoad(); }
+  return loadTransfersTable();
+}
 
+async function loadTransfersTable() {
   const { data: xf } = await supabase.from("fuel_branch_transfers")
     .select("*, fuel_products(code), from:from_branch_id(code), to:to_branch_id(code)")
     .order("transfer_date", { ascending: false }).order("created_at", { ascending: false }).limit(50);
@@ -3717,6 +3856,7 @@ async function saveDeliveryVisit() {
         p_paid: shared.paid, p_visits: visitsPayload, p_checks: checksPayload
       });
       if (error) { msg.textContent = "Error: " + error.message; msg.className = "msg err"; return; }
+      notifyDeliveryCycle(savedTripId || currentVisitId);
 
       const { data: createdDeliveries } = await supabase.from("fuel_deliveries")
         .select("id, fuel_products(name), branches(code)").in("visit_id", tripVisitIds.slice(0, tripVisitCount));
@@ -4615,7 +4755,7 @@ function tgRenderPendingList() {
   if (!tgPendingReports.length) { el.innerHTML = `<p class="small">Nothing waiting — every report has been entered.</p>`; return; }
   el.innerHTML = tgPendingReports.map((r) => {
     const flagCount = r.products.filter((p) => p.flagged).length;
-    return `<div class="tg-report-card" onclick="tgSelectReport(${r.telegram_message_id}, false)">
+    return `<div class="tg-report-card" onclick="tgSelectReport('${tgEsc(r.report_key)}', false)">
       <strong>${tgEsc(r.report_date || "date?")} · ${tgEsc(r.shift || "shift?")}</strong>
       ${r.station ? ` · ${tgEsc(r.station)}` : ` · <span style="color:var(--orange)">station blank</span>`}
       ${r.attendant ? ` · ${tgEsc(r.attendant)}` : ""}
@@ -4640,15 +4780,15 @@ async function tgToggleImported() {
     } catch (e) { list.innerHTML = `<p class="small" style="color:var(--danger)">${tgEsc(e.message)}</p>`; return; }
   }
   list.innerHTML = tgImportedReports.length ? tgImportedReports.map((r) => `
-    <div class="tg-report-card imported" onclick="tgSelectReport(${r.telegram_message_id}, true)">
+    <div class="tg-report-card imported" onclick="tgSelectReport('${tgEsc(r.report_key)}', true)">
       <strong>${tgEsc(r.report_date || "date?")} · ${tgEsc(r.shift || "shift?")}</strong>${r.station ? " · " + tgEsc(r.station) : ""}
       <div class="small">Entered ${new Date(r.imported_at).toLocaleString()}${r.imported_by ? " by " + tgEsc(r.imported_by) : ""}</div>
     </div>`).join("") : `<p class="small">None yet.</p>`;
 }
 
-function tgSelectReport(msgId, imported) {
+function tgSelectReport(reportKey, imported) {
   const source = imported ? tgImportedReports : tgPendingReports;
-  tgSelectedReport = source.find((r) => r.telegram_message_id === msgId);
+  tgSelectedReport = source.find((r) => r.report_key === reportKey);
   if (!tgSelectedReport) return;
   tgSessionPumpShifts = [];
   tgRenderDetail(imported);
@@ -4887,9 +5027,9 @@ async function tgMarkImported() {
     linkedIds = (data || []).map((d) => d.id);
   }
   try {
-    await tgCallJson("mark_imported", { telegram_message_id: tgSelectedReport.telegram_message_id, imported_by: importedBy, linked_entry_ids: linkedIds });
+    await tgCallJson("mark_imported", { telegram_chat_id: tgSelectedReport.telegram_chat_id, telegram_message_id: tgSelectedReport.telegram_message_id, imported_by: importedBy, linked_entry_ids: linkedIds });
     msg.textContent = "Marked as entered."; msg.className = "msg ok";
-    tgPendingReports = tgPendingReports.filter((r) => r.telegram_message_id !== tgSelectedReport.telegram_message_id);
+    tgPendingReports = tgPendingReports.filter((r) => r.report_key !== tgSelectedReport.report_key);
     tgImportedLoaded = false;
     tgRenderPendingList();
     document.getElementById("tgDetailCard").innerHTML = "";
