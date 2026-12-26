@@ -33,7 +33,7 @@ import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk@1.6.0";
 import {
-  alertText, computeShifts, cycles, type CycleRow, lossText, owedText, PRODUCT_ORDER, type RawTransfer, shiftHoursText,
+  alertText, computeShifts, cycles, type CycleRow, hoseCarriesBorrow, lossText, owedText, PRODUCT_ORDER, type RawTransfer, shiftHoursText,
   shortDate, shouldAlert, summaryAllText, summaryText, type Transfer, transferReplyLine, transferRows,
 } from "../_shared/reports.ts";
 
@@ -172,6 +172,8 @@ async function loadScopes(): Promise<Scope[]> {
       if (error) throw new Error(error.message);
       if (ENV_CHAT_IDS.length) {
         await adminClient.from(TABLE).update({ telegram_chat_id: ENV_CHAT_IDS[0] }).is("telegram_chat_id", null);
+        await adminClient.from(TRANSFERS).update({ source_chat_id: ENV_CHAT_IDS[0] })
+          .is("source_chat_id", null).not("source_message_id", "is", null);
       }
       scopesSeeded = true;
     }
@@ -405,7 +407,7 @@ const EXTRACTION_PROMPT = [
   "a. For each hose, end_liter should be >= beg_liter and end_sales >= beg_sales (these are cumulative meters that only count up). If you read a decrease, you misread a digit — re-read that row.",
   "b. For each hose, (end_sales - beg_sales) should be close to (end_liter - beg_liter) x that product's posted price. If it is far off, re-read the row's digits.",
   "c. written_total_sales should be close to (end_sales - beg_sales) for that hose. If not, re-read both.",
-  "d. A single hose's written_total_sales above 20,000 pesos in one shift is unusual and is usually a misread — re-check it.",
+  "d. A single hose's written_total_sales above 20,000 pesos in one shift is unusual and is usually a misread — re-check it, unless a borrow/transfer line for about the same liters explains it.",
   "e. Confirm each digit count: these meters typically have 6-8 digits before the decimal point.",
   "",
   "Report anything still unreadable, ambiguous, or self-inconsistent after that check in notes, and set confidence accordingly. Do not invent values to fill gaps.",
@@ -667,7 +669,11 @@ function buildRows(x: Extraction, ctx: {
       }
       if (p === null) continue;
       writtenPesos = (writtenPesos ?? 0) + p;
-      if (p > HOSE_SALES_MISREAD_PESOS) {
+      // A borrow pumped through this hose explains the large figure: not a misread.
+      const hoseL = num(h.end_liter) !== null && num(h.beg_liter) !== null ? h.end_liter! - h.beg_liter! : null;
+      const isBorrow = hoseL !== null && (x.transfers ?? []).some((t) =>
+        t.direction !== "in" && normProduct(t.product) === product && t.liters > 0 && hoseCarriesBorrow(hoseL, p!, t.liters));
+      if (p > HOSE_SALES_MISREAD_PESOS && !isBorrow) {
         flags.push(`hose_sales_over_${HOSE_SALES_MISREAD_PESOS}(P${h.pump}H${h.hose_no})`);
       }
     }

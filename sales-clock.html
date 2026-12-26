@@ -241,6 +241,7 @@
       <select id="allocCategory" onchange="onAllocCatChange()">
         <option value="cash_sale">Cash Sale</option>
         <option value="credit_sale">Credit / PO Sale</option>
+        <option value="branch_transfer">Branch Transfer (Borrow)</option>
         <option value="calibration">Calibration</option>
         <option value="company_use">Company Use (needs QR)</option>
         <option value="machine_error">Machine Error</option>
@@ -250,6 +251,7 @@
       <label>Liters</label>
       <input type="number" step="0.01" id="allocLiters">
       <div id="allocCreditWrap" style="display:none;"><label>Credit Customer</label><select id="allocCreditCustomer"></select></div>
+      <p class="small" id="allocTransferNote" style="display:none; color:var(--orange);">Not counted as cash or a sale. Label only the liters that went to the other branch.</p>
       <div id="allocCompanyWrap" style="display:none;">
         <p class="small" style="color:var(--orange);">Scan the TM's ID to authorize this company fuel take-out.</p>
         <button class="btn-secondary" type="button" onclick="startQrFor('company')">📷 Scan TM ID</button>
@@ -920,6 +922,7 @@ async function showAllocBox() {
 function onAllocCatChange() {
   const cat = document.getElementById("allocCategory").value;
   document.getElementById("allocCreditWrap").style.display = cat === "credit_sale" ? "block" : "none";
+  document.getElementById("allocTransferNote").style.display = cat === "branch_transfer" ? "block" : "none";
   document.getElementById("allocCompanyWrap").style.display = cat === "company_use" ? "block" : "none";
 }
 async function addAllocation() {

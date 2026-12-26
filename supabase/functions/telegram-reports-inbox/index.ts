@@ -205,14 +205,15 @@ async function handleListTransfers() {
   const [pending, states] = await Promise.all([
     adminClient.from("telegram_shift_transfers").select("*").eq("status", "pending")
       .order("report_date", { ascending: false }).order("created_at", { ascending: false }).limit(100),
-    adminClient.from("fuel_inventory_state").select("current_liters, current_wac, branches(code), fuel_products(name)"),
+    adminClient.rpc("fn_transfer_cost_defaults"),
   ]);
   const error = pending.error ?? states.error;
   if (error) return json({ error: error.message }, 500);
-  // "GS1|Premium" -> the sender's current average cost, offered as the default cost per liter.
-  const stock: Record<string, { liters: number; wac: number }> = {};
+  // "GS1|Premium" -> the sender's last delivery price, offered as the default cost per liter
+  // (the same rule fn_transfer_branch_stock uses). A person can override it before confirming.
+  const stock: Record<string, { liters: number; cost: number | null }> = {};
   for (const s of (states.data ?? []) as any[]) {
-    stock[`${s.branches?.code}|${s.fuel_products?.name}`] = { liters: s.current_liters, wac: s.current_wac };
+    stock[`${s.station_code}|${s.product}`] = { liters: s.current_liters, cost: s.last_delivery_cost };
   }
   return json({ transfers: pending.data ?? [], stock });
 }

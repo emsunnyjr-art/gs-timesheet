@@ -57,6 +57,16 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 export const shortDate = (d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
 const near = (a: number, b: number) => Math.abs(a - b) <= b * METERED_TOLERANCE;
 
+/**
+ * Did this borrow go through this hose? Yes when the hose moved within 5% of the borrow, or when a
+ * hose over ₱20,000 drops back under it once the borrow is taken out (borrow + some retail).
+ */
+export function hoseCarriesBorrow(hoseLiters: number, hosePesos: number, borrow: number): boolean {
+  if (near(hoseLiters, borrow)) return true;
+  return hosePesos > HOSE_MISREAD_PESOS && hoseLiters > borrow &&
+    hosePesos * (1 - borrow / hoseLiters) <= HOSE_MISREAD_PESOS;
+}
+
 export type ShiftLine = {
   date: string; shift: string; product: string; attendant: string | null; msg: number;
   dipBeg: number; dipEnd: number; delivered: number; meter: number;
@@ -119,7 +129,7 @@ export function computeShifts(
       }));
     let outMetered = 0, outUnmetered = 0;
     for (const t of outs) {
-      const hose = hoses.find((h) => !h.borrow && h.liters !== null && near(h.liters, Number(t.liters)));
+      const hose = hoses.find((h) => !h.borrow && h.liters !== null && hoseCarriesBorrow(h.liters, h.pesos, Number(t.liters)));
       if (hose) { hose.borrow = true; outMetered += Number(t.liters); } else outUnmetered += Number(t.liters);
     }
 

@@ -427,6 +427,7 @@
             <select id="allocCategory" onchange="onAllocCategoryChange()">
               <option value="cash_sale">Cash Sale</option>
               <option value="credit_sale">Credit / PO Sale</option>
+              <option value="branch_transfer">Branch Transfer (Borrow)</option>
               <option value="calibration">Calibration</option>
               <option value="machine_error">Machine Error</option>
               <option value="given_away">Given Away</option>
@@ -436,6 +437,7 @@
           <div><label>Liters</label><input type="number" step="0.01" id="allocLiters"></div>
           <div id="allocCustomerWrap" style="display:none;"><label>Credit Customer</label><select id="allocCustomer"></select></div>
         </div>
+        <p class="small" id="allocTransferNote" style="display:none; color:var(--orange);">Not counted as cash or a sale. Label only the liters that went to the other branch. Stock moves when the transfer itself is confirmed in the Transfers tab.</p>
         <p class="small">Company Use (internal dispensing) is logged from the kiosk (Sales On Shift) only, where the responsible TM's ID is scanned to authorize it — not available here.</p>
         <label>Notes (optional)</label>
         <input id="allocNotes">
@@ -627,7 +629,7 @@
       </div>
       <div class="card">
         <h2>Branch Transfers ("Borrow") — To Confirm</h2>
-        <p class="small">Borrow lines read from shift-report photos. Nothing is saved until you press Confirm. Check each value against the paper first. The peso value on paper is the pump price and is shown for reference only; cost per liter defaults to the sending station's current average cost.</p>
+        <p class="small">Borrow lines read from shift-report photos. Nothing is saved until you press Confirm. Check each value against the paper first. The peso value on paper is the pump price and is shown for reference only; cost per liter defaults to the sending station's last delivery price (same rule as the form above) and can be changed per transfer.</p>
         <div id="btLock">
           <div class="pw-toggle-wrap"><input type="password" id="btPin" placeholder="Admin PIN" onkeydown="if(event.key==='Enter')btUnlock()"></div>
           <button onclick="btUnlock()">Unlock</button>
@@ -2327,9 +2329,9 @@ function btKeepTyped() {
 function btFillCost(i, keep) {
   const from = document.getElementById(`btFrom_${i}`).value, product = document.getElementById(`btProduct_${i}`).value;
   const s = btStock[`${from}|${product}`];
-  if (!keep) document.getElementById(`btCost_${i}`).value = s && Number(s.wac) > 0 ? s.wac : "";
+  if (!keep) document.getElementById(`btCost_${i}`).value = s && Number(s.cost) > 0 ? s.cost : "";
   document.getElementById(`btHint_${i}`).textContent = !from || !product ? ""
-    : `${from} ${product} in the system: ${liters(s ? s.liters : 0)}` + (s && Number(s.wac) > 0 ? "" : ". No average cost recorded yet, so type the cost.");
+    : `${from} ${product} in the system: ${liters(s ? s.liters : 0)}` + (s && Number(s.cost) > 0 ? `. Last delivery price: ${peso(s.cost)}/L` : ". No delivery recorded yet, so type the cost.");
 }
 
 async function btConfirm(i) {
@@ -3097,7 +3099,7 @@ async function toggleCapacityDetail(key, branchId, productId) {
   const { data: allocs } = await supabase.from("fuel_dispense_allocations")
     .select("liters, category, fuel_meter_periods!inner(branch_id, product_id)")
     .eq("fuel_meter_periods.branch_id", branchId).eq("fuel_meter_periods.product_id", productId)
-    .neq("category", "calibration")
+    .not("category", "in", "(calibration,branch_transfer)")
     .gte("created_at", last.delivery_date);
   const soldSince = (allocs || []).reduce((s, a) => s + Number(a.liters), 0);
 
@@ -4042,6 +4044,7 @@ async function showAllocationPanel() {
 
 function onAllocCategoryChange() {
   document.getElementById("allocCustomerWrap").style.display = document.getElementById("allocCategory").value === "credit_sale" ? "block" : "none";
+  document.getElementById("allocTransferNote").style.display = document.getElementById("allocCategory").value === "branch_transfer" ? "block" : "none";
 }
 
 async function addAllocation() {
