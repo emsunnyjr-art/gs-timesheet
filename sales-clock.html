@@ -241,7 +241,6 @@
       <select id="allocCategory" onchange="onAllocCatChange()">
         <option value="cash_sale">Cash Sale</option>
         <option value="credit_sale">Credit / PO Sale</option>
-        <option value="branch_transfer">Branch Transfer (Borrow)</option>
         <option value="calibration">Calibration</option>
         <option value="company_use">Company Use (needs QR)</option>
         <option value="machine_error">Machine Error</option>
@@ -251,7 +250,6 @@
       <label>Liters</label>
       <input type="number" step="0.01" id="allocLiters">
       <div id="allocCreditWrap" style="display:none;"><label>Credit Customer</label><select id="allocCreditCustomer"></select></div>
-      <p class="small" id="allocTransferNote" style="display:none; color:var(--orange);">Not counted as cash or a sale. Label only the liters that went to the other branch.</p>
       <div id="allocCompanyWrap" style="display:none;">
         <p class="small" style="color:var(--orange);">Scan the TM's ID to authorize this company fuel take-out.</p>
         <button class="btn-secondary" type="button" onclick="startQrFor('company')">📷 Scan TM ID</button>
@@ -343,7 +341,10 @@
     <input type="number" step="0.01" id="crInjected" value="0">
     <label>Bank Deposit</label>
     <input type="number" step="0.01" id="crDeposit" value="0">
-    <label>Actual Cash Counted</label>
+    <label>Denomination Count (type how many of each)</label>
+    <div id="denomGrid" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px 8px;align-items:center;margin-bottom:6px;"></div>
+    <div class="stat"><div class="k">Counted Total (auto)</div><div class="v" id="denomTotal">₱0.00</div></div>
+    <label>Actual Cash Counted (fills from the count above; you can still edit)</label>
     <input type="number" step="0.01" id="crActual">
     <label>Checker</label>
     <input type="text" id="crChecker">
@@ -436,7 +437,7 @@ function openPanel(name) {
   if (name === "dipstick") loadTanksForDipstick();
   if (name === "delivery") loadDeliveryForm();
   if (name === "meter") loadPumpsForMeter();
-  if (name === "cashrecon") loadCashReconPreview();
+  if (name === "cashrecon") { initDenoms(); loadCashReconPreview(); }
 }
 
 // ---------- Init ----------
@@ -922,7 +923,6 @@ async function showAllocBox() {
 function onAllocCatChange() {
   const cat = document.getElementById("allocCategory").value;
   document.getElementById("allocCreditWrap").style.display = cat === "credit_sale" ? "block" : "none";
-  document.getElementById("allocTransferNote").style.display = cat === "branch_transfer" ? "block" : "none";
   document.getElementById("allocCompanyWrap").style.display = cat === "company_use" ? "block" : "none";
 }
 async function addAllocation() {
@@ -1084,6 +1084,23 @@ async function loadCashReconPreview() {
   document.getElementById("crExpAuto").textContent = peso((expRows||[]).reduce((a,r)=>a+Number(r.amount),0));
   document.getElementById("crTakeAuto").textContent = peso((twRows||[]).reduce((a,r)=>a+Number(r.amount),0));
 }
+
+// ---------- Denomination count ----------
+const DENOMS = [1000,500,200,100,50,20,10,5,1,0.25];
+function initDenoms() {
+  const g = document.getElementById("denomGrid"); if (!g || g.children.length) return;
+  g.innerHTML = DENOMS.map(d => `<div style="font-weight:600;">₱${d}</div><input type="number" inputmode="numeric" min="0" step="1" data-d="${d}" oninput="sumDenoms()" placeholder="0" style="grid-column:span 2;margin:0;">`).join("");
+}
+function denomCounts() {
+  const o = {}; document.querySelectorAll("#denomGrid input").forEach(i => { const n = parseInt(i.value)||0; if (n) o[i.dataset.d] = n; });
+  return o;
+}
+function sumDenoms() {
+  const c = denomCounts(); let t = 0; for (const k in c) t += Number(k) * c[k];
+  document.getElementById("denomTotal").textContent = peso(t);
+  document.getElementById("crActual").value = Object.keys(c).length ? t.toFixed(2) : "";
+}
+document.addEventListener("DOMContentLoaded", initDenoms);
 async function saveCashRecon() {
   const status = document.getElementById("crStatus");
   const { data, error } = await supabase.from("fuel_shift_cash_reconciliation").insert({
@@ -1096,6 +1113,8 @@ async function saveCashRecon() {
     // cash_expenses_paid and management_takeaway left at default 0 -> auto-filled from the ledgers by the DB trigger
   }).select().single();
   if (error) { status.textContent = "Error: " + error.message; status.className = "status err"; return; }
+  // Best-effort: store the denomination breakdown if the optional column exists (see README sql)
+  try { const dc = denomCounts(); if (Object.keys(dc).length) await supabase.from("fuel_shift_cash_reconciliation").update({ denomination_counts: dc }).eq("id", data.id); } catch(e) {}
   status.textContent = `Saved. Variance: ${peso(data.variance)} (${data.variance_flag.replace("_"," ")})`;
   status.className = data.variance_flag === "balanced" ? "status ok" : "status err";
 }

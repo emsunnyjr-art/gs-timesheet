@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Company Health — A's Fuel</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --accent:#22c55e; --bad:#ef4444; --text:#f1f5f9; --muted:#94a3b8; --border:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); padding:16px; max-width:720px; margin:0 auto; }
+  h1 { font-size:20px; margin:4px 0 12px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:12px; }
+  .k { color:var(--muted); font-size:12px; } .v { font-size:22px; font-weight:700; margin:2px 0; }
+  .row { display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); font-size:14px; }
+  .row:last-child { border-bottom:0; }
+  .good { color:var(--accent); } .bad { color:var(--bad); }
+  input, button { font-size:16px; padding:10px; border-radius:8px; border:1px solid var(--border); background:#0f172a; color:var(--text); width:100%; margin:6px 0; }
+  button { background:var(--accent); color:#04120a; font-weight:700; border:0; }
+  .small { color:var(--muted); font-size:12px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<div id="login" style="display:none;">
+  <h1>Company Health</h1>
+  <div class="card">
+    <input id="em" type="email" placeholder="Email" autocomplete="username">
+    <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+    <button onclick="doLogin()">Sign in</button>
+    <div class="small" id="err"></div>
+  </div>
+</div>
+
+<div id="app" style="display:none;">
+  <h1>Company Health <span class="small" id="asof"></span></h1>
+  <div class="card">
+    <div class="k">Fuel in tanks, all stations (at cost)</div>
+    <div class="v" id="stockCost">…</div>
+    <div class="k">Same fuel at pump price</div>
+    <div class="v" id="stockPump">…</div>
+  </div>
+  <div class="grid">
+    <div class="card"><div class="k">Owed to suppliers</div><div class="v bad" id="owed">…</div></div>
+    <div class="card"><div class="k">Cash on hand (last counts)</div><div class="v" id="cash">…</div></div>
+  </div>
+  <div class="card">
+    <div class="k">Can we pay the supplier from cash on hand?</div>
+    <div class="v" id="canPay">…</div>
+    <div class="small" id="canPayNote"></div>
+  </div>
+  <div class="card"><div class="k">Net position (stock at cost + cash − owed)</div><div class="v" id="net">…</div></div>
+
+  <div class="card"><div class="k" style="margin-bottom:6px;">Stock by station and fuel</div><div id="stockRows"></div></div>
+  <div class="card"><div class="k" style="margin-bottom:6px;">Latest delivery per station and fuel</div><div id="delRows"></div></div>
+  <div class="card"><div class="k" style="margin-bottom:6px;">Last cash count per station</div><div id="cashRows"></div></div>
+
+  <button onclick="load()">Refresh</button>
+  <div class="small"><a href="index.html">← Back to apps</a></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const SUPABASE_URL = "https://cztkovsjxuaiburaudgk.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_eBOzdnFAdfFavl2QAYY6bA_lfAIJUhh";
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const peso = n => "₱" + Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const lit = n => Number(n||0).toLocaleString(undefined,{maximumFractionDigits:0}) + " L";
+const $ = id => document.getElementById(id);
+
+async function doLogin() {
+  const { data, error } = await supabase.auth.signInWithPassword({ email: $("em").value.trim(), password: $("pw").value });
+  if (error) { $("err").textContent = "Sign in failed: " + error.message; return; }
+  await afterLogin(data.user);
+}
+async function afterLogin(user) {
+  const { data: roles } = await supabase.from("user_branch_roles").select("*").eq("user_id", user.id);
+  const ok = (roles||[]).some(r => (r.apps||[]).includes("reports"));
+  if (!ok) { $("err").textContent = "This account doesn't have access to Reports."; await supabase.auth.signOut(); return; }
+  $("login").style.display = "none"; $("app").style.display = "block";
+  load();
+}
+(async function init() {
+  const { data } = await supabase.auth.getSession();
+  if (data && data.session) await afterLogin(data.session.user); else $("login").style.display = "block";
+})();
+
+async function load() {
+  const [br, pr, inv, del, cash, pay] = await Promise.all([
+    supabase.from("branches").select("*").order("code"),
+    supabase.from("fuel_products").select("*, fuel_product_price_history(selling_price, effective_date)").order("code"),
+    supabase.from("fuel_inventory_state").select("branch_id, product_id, current_liters, current_wac"),
+    supabase.from("fuel_deliveries").select("branch_id, product_id, delivery_date, invoiced_liters, cost_per_liter, created_at").order("delivery_date", { ascending: false }).order("created_at", { ascending: false }).limit(300),
+    supabase.from("fuel_shift_cash_reconciliation").select("branch_id, actual_cash_counted, created_at").order("created_at", { ascending: false }).limit(200),
+    supabase.from("fuel_trip_supplier_payment_status").select("amount_remaining")
+  ]);
+  const branches = (br.data||[]).filter(b => b.active !== false);
+  const bName = id => (branches.find(b => b.id===id)||{}).code || "?";
+  const prod = {}; (pr.data||[]).forEach(p => {
+    const h = (p.fuel_product_price_history||[]).slice().sort((a,b)=> (b.effective_date||"").localeCompare(a.effective_date||""))[0];
+    prod[p.id] = { name:p.name, price: h ? Number(h.selling_price) : 0 };
+  });
+
+  let cost = 0, pump = 0, rows = "";
+  (inv.data||[]).filter(r => bName(r.branch_id) !== "?").sort((a,b)=> bName(a.branch_id).localeCompare(bName(b.branch_id))).forEach(r => {
+    const L = Number(r.current_liters||0), c = L*Number(r.current_wac||0), p = L*((prod[r.product_id]||{}).price||0);
+    cost += c; pump += p;
+    rows += `<div class="row"><span>${bName(r.branch_id)} · ${(prod[r.product_id]||{}).name||"?"}</span><span>${lit(L)} · ${peso(c)}</span></div>`;
+  });
+  $("stockRows").innerHTML = rows || "<div class='small'>No stock records yet.</div>";
+
+  const seen = {}; let drows = "";
+  (del.data||[]).forEach(d => { const k = d.branch_id+"_"+d.product_id; if (seen[k] || bName(d.branch_id)==="?") return; seen[k]=1;
+    drows += `<div class="row"><span>${bName(d.branch_id)} · ${(prod[d.product_id]||{}).name||"?"} · ${d.delivery_date}</span><span>${lit(d.invoiced_liters)} @ ${peso(d.cost_per_liter)}</span></div>`; });
+  $("delRows").innerHTML = drows || "<div class='small'>No deliveries recorded yet.</div>";
+
+  const seenC = {}; let cashTotal = 0, crows = "";
+  (cash.data||[]).forEach(c => { if (seenC[c.branch_id] || bName(c.branch_id)==="?") return; seenC[c.branch_id]=1;
+    cashTotal += Number(c.actual_cash_counted||0);
+    crows += `<div class="row"><span>${bName(c.branch_id)} · ${new Date(c.created_at).toLocaleString()}</span><span>${peso(c.actual_cash_counted)}</span></div>`; });
+  $("cashRows").innerHTML = crows || "<div class='small'>No cash counts yet.</div>";
+
+  const owed = (pay.data||[]).reduce((a,r)=>a+Number(r.amount_remaining||0),0);
+  $("stockCost").textContent = peso(cost); $("stockPump").textContent = peso(pump);
+  $("owed").textContent = peso(owed); $("cash").textContent = peso(cashTotal);
+  const gap = cashTotal - owed;
+  $("canPay").textContent = owed === 0 ? "Nothing owed" : (gap >= 0 ? "Yes — " + peso(gap) + " to spare" : "Short by " + peso(-gap));
+  $("canPay").className = "v " + (gap >= 0 ? "good" : "bad");
+  $("canPayNote").textContent = owed > 0 && gap < 0 ? "Cash plus fuel sales before the next delivery must cover the shortfall." : "";
+  $("net").textContent = peso(cost + cashTotal - owed);
+  $("asof").textContent = "· " + new Date().toLocaleString();
+}
+</script>
+</body>
+</html>
