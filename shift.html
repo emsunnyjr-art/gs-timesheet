@@ -41,7 +41,7 @@ button:disabled{opacity:.45}
 .shot.zoom{position:fixed;inset:0;z-index:20;max-height:none;height:100%;border-radius:0;margin:0}
 .file{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:52px;border:2px dashed var(--main);border-radius:9px;color:var(--main);font-weight:600;background:var(--soft);margin:8px 0 0;padding:8px;text-align:center}
 .file input{position:absolute;inset:0;opacity:0;height:100%;cursor:pointer}
-.sug{border:1px solid var(--line);border-radius:9px;margin-top:4px;overflow:hidden}.sug:empty{display:none}
+.sug{border:1px solid var(--line);border-radius:9px;margin-top:4px;max-height:290px;overflow-y:auto}.sug:empty{display:none}
 .sug button{display:block;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;font-weight:500}.sug button:last-child{border:0}
 .tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
 th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}th:first-child,td:first-child{text-align:left;padding-left:0}th:last-child,td:last-child{padding-right:0}
@@ -139,18 +139,61 @@ const all=()=>[S.cur,...S.hist].filter(Boolean);
 const clean=r=>Object.fromEntries(Object.entries(r).filter(([k])=>k[0]!=="_"));
 function touch(){const r=S.cur;if(!r)return;r.savedAt=new Date().toISOString();r._dirty=true;store();head();clearTimeout(touch.t);touch.t=setTimeout(sync,800);}
 async function boot(){
- render();if(!sb)return;
- try{const {data}=await sb.auth.getSession();user=data?.session?.user||null;}catch(e){}
- try{
-  const [b,e]=await Promise.all([sb.from("branches").select("id, code, name").order("code"),sb.from("employees").select("id, full_name, tm_number").eq("status","active").order("full_name")]);
-  const gs=(b.data||[]).filter(x=>/^GS\d/i.test(x.code));if(gs.length)S.branches=gs;
-  if(e.data?.length)S.emp=e.data;
- }catch(e){}
- if(!S.branches.some(b=>b.code===draft.branch))draft.branch=S.branches[0].code;
- store();if(user)await loadRoles();await loadSetup();if(view==="home"&&!/INPUT|SELECT/.test(document.activeElement?.tagName))render();sync();}
+ render();if(!sb){lists.err="The app could not load fully. Check the signal and reload the page.";return softHome();}
+ loadLists();                                 // does not wait for the login
+ try{const {data}=await within(sb.auth.getSession());user=data?.session?.user||null;}catch(e){}
+ if(user){await loadRoles();await lists.done;await loadSetup();}
+ if(user&&!S.emp.length)loadLists();
+ await followOn();softHome();sync();}
+const within=(p,ms=12000)=>Promise.race([p,new Promise((_,j)=>setTimeout(()=>j(Error("No answer. The signal may be weak.")),ms))]);
+/* Station and TM lists. Same tables as the Timesheet clock page, read the same way (no login needed). */
+const lists={busy:false,err:"",done:Promise.resolve()};
+let pub=null;
+function loadLists(){if(lists.busy)return lists.done;lists.busy=true;lists.err="";softHome();
+ return lists.done=(async()=>{
+  try{pub=pub||window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:"gs_shift_lists"}});}catch(e){}
+  let last="";
+  for(const c of [pub,user?sb:null,pub].filter(Boolean)){  // try without login, then with it, then once more
+   try{
+    const [b,e]=await within(Promise.all([c.from("branches").select("id, code, name").order("code"),c.from("employees").select("id, full_name, tm_number").eq("status","active").order("full_name")]));
+    const gs=(b.data||[]).filter(x=>/^GS\d/i.test(x.code));if(gs.length)S.branches=gs;
+    if(e.data?.length){S.emp=e.data;last="";break;}
+    last=e.error?.message||"The list came back empty.";
+   }catch(x){last=x.message||String(x);}}
+  if(!S.branches.some(b=>b.code===draft.branch))draft.branch=S.branches[0].code;
+  lists.err=last;lists.busy=false;store();softHome();})();}
+/* Next shift follows the last one recorded: AM, PM, GY, then AM of the next day */
+const ORD={AM:1,PM:2,GY:3},rank=r=>r.shift_date+ORD[r.shift];
+const newest=a=>a.reduce((m,r)=>!m||rank(r)>rank(m)?r:m,null);
+function nextOf(r){if(!r.closed_at)return{date:r.shift_date,shift:r.shift};
+ if(r.shift!=="GY")return{date:r.shift_date,shift:r.shift==="AM"?"PM":"GY"};
+ const d=new Date(r.shift_date+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+1);return{date:d.toISOString().slice(0,10),shift:"AM"};}
+async function recorded(b){ // shifts of this station, on this phone and online
+ const a=S.hist.filter(r=>r.branch_code===b.code);
+ if(user&&sb&&isUuid(b.id))try{const {data}=await within(sb.from("gs_shift_reports").select("rev, status, data").eq("branch_id",b.id).order("shift_date",{ascending:false}).limit(12));
+  for(const x of data||[])if(!a.some(r=>r.id===x.data.id))a.push(x.data);}catch(e){}
+ return a;}
+async function followOn(){
+ const code=draft.branch,b=S.branches.find(x=>x.code===code);if(!b)return;
+ const l=newest(await recorded(b));if(draft.branch!==code)return;   // station changed meanwhile
+ draft.last=l;if(!draft.touched){const n=l?nextOf(l):{date:today(),shift:null};draft.date=n.date;draft.shift=n.shift;}
+ softHome();}
+function followMsg(){const l=draft.last;if(!l)return "";
+ const t=`${l.shift} ${niceDate(l.shift_date)}`;
+ if(!l.closed_at)return `<div class="msg warn">${t} is still open, started by ${esc(l.cashier.name)}. Tap Next to continue it.</div>`;
+ return `<div class="msg ok">Last recorded: ${t}. Next is ${nextOf(l).shift} ${niceDate(nextOf(l).date)}.</div>${draft.date!==today()?`<button class="link" data-a="useToday">Use today's date instead</button>`:""}`;}
+const listMsg=()=>S.emp.length?"":lists.busy?`<div class="msg warn">Loading the TM list…</div>`:`<div class="msg bad">The TM list did not load. ${esc(lists.err)}</div><button class="link" data-a="reload">Load the TM list again</button>`;
+/* Updates the start screen without wiping what is being typed */
+function softHome(){if(view!=="home"||S.cur||!$("#follow"))return;
+ document.querySelectorAll('[data-a="shift"]').forEach(b=>{const on=b.dataset.v===draft.shift;b.classList.toggle("on",on);b.setAttribute("aria-pressed",on);});
+ $("#date").value=draft.date;$("#branch").innerHTML=branchOpts();$("#follow").innerHTML=followMsg();$("#tmsg").innerHTML=listMsg();
+ $("#setupbox").innerHTML=setupBox();
+ const f=document.activeElement;if(f?.dataset?.who)suggest(f);}
+const branchOpts=()=>S.branches.map(b=>`<option value="${esc(b.code)}" ${b.code===draft.branch?"selected":""}>${esc(b.code)} ${esc(b.name||"")}</option>`).join("");
+const setupBox=()=>S.setup[draft.branch]?"":`<div class="card warn">Check which hose is on Pump 1 and Pump 2 before the first shift. <button class="wide" data-a="setup" style="margin-top:8px">Set up pumps</button></div>`;
 async function loadRoles(){try{const {data}=await sb.from("user_branch_roles").select("*").eq("user_id",user.id);roles=data||[];}catch(e){}}
 async function loadSetup(){if(!user)return;try{const {data}=await sb.from("gs_shift_setup").select("branch_id, hoses");for(const x of data||[]){const c=S.branches.find(b=>b.id===x.branch_id)?.code;if(c&&!S.setup[c]?.dirty)S.setup[c]={hoses:x.hoses};}store();}catch(e){}}
-async function login(email,pw){const {data,error}=await sb.auth.signInWithPassword({email,password:pw});if(error)throw error;user=data.user;await loadRoles();await loadSetup();}
+async function login(email,pw){const {data,error}=await sb.auth.signInWithPassword({email,password:pw});if(error)throw error;user=data.user;await loadRoles();if(!S.emp.length)await loadLists();await loadSetup();followOn();}
 async function sync(){
  if(syncing){again=true;return;}if(!sb||!user||!navigator.onLine){head();return;}
  syncing=true;syncErr="";head();
@@ -181,10 +224,8 @@ async function pushReport(r){
  if(r.savedAt===sent)r._dirty=false;else again=true;}
 const photoPath=(r,id)=>`${r.branch_id}/${r.shift_date}/${r.id}/${id}.jpg`;
 const fromCloud=x=>({...x.data,_rev:x.rev,_dirty:false,_up:photoIds(x.data)});
-async function lastShift(b){const bid=b.id;
- let best=S.hist.filter(r=>r.branch_code===b.code&&r.closed_at).sort((a,b)=>b.closed_at.localeCompare(a.closed_at))[0]||null;
- if(user&&sb&&isUuid(bid))try{const {data}=await sb.from("gs_shift_reports").select("rev, data, closed_at").eq("branch_id",bid).eq("status","closed").order("closed_at",{ascending:false}).limit(1);const x=data?.[0]?.data;if(x&&(!best||x.closed_at>best.closed_at))best=x;}catch(e){}
- return best;}
+async function lastShift(b,d){ // the closed shift just before the one being started
+ return newest((await recorded(b)).filter(r=>r.closed_at&&rank(r)<rank({shift_date:d.date,shift:d.shift})));}
 const curves={};
 async function curve(code,p){ // cm to liters: live calibration first, then the CSV in the repo
  const k=code+p;if(curves[k])return curves[k];
@@ -211,7 +252,7 @@ function render(top){
  document.querySelectorAll("img[data-p]").forEach(async i=>{const d=await photoGet(i.dataset.p);if(d)i.src=d;else if(user&&shown){const {data}=await sb.storage.from("shift-photos").createSignedUrl(photoPath(shown,i.dataset.p),300);if(data)i.src=data.signedUrl;}});
  if(top)scrollTo(0,0);}
 const err=t=>{const e=$("#err");if(e){e.className="msg bad";e.textContent=t;e.scrollIntoView({block:"center"});}};
-const person=(k,label,v)=>`<label for="${k}">${label}</label><input id="${k}" data-who="${k}" autocomplete="off" placeholder="Type name or TM number" value="${v?esc(v.name+(v.tm?" · "+v.tm:"")):""}"><div class="sug" id="${k}_s"></div>`;
+const person=(k,label,v)=>`<label for="${k}">${label}</label><input id="${k}" data-who="${k}" autocomplete="off" placeholder="Tap to choose, or type to search" value="${v?esc(v.name+(v.tm?" · "+v.tm:"")):""}"><div class="sug" id="${k}_s"></div>`;
 
 function vHome(){
  const st=S.setup[draft.branch];
@@ -219,11 +260,11 @@ function vHome(){
  <h1>Start shift</h1>
  <div class="card"><div class="lab" style="margin-top:0">Shift</div><div class="seg big">${["AM","PM","GY"].map(x=>`<button data-a="shift" data-v="${x}" class="${draft.shift===x?"on":""}" aria-pressed="${draft.shift===x}">${x}</button>`).join("")}</div>
  <div class="two"><div><label for="date">Date</label><input type="date" id="date" value="${draft.date}"></div>
- <div><label for="branch">Station</label><select id="branch">${S.branches.map(b=>`<option value="${esc(b.code)}" ${b.code===draft.branch?"selected":""}>${esc(b.code)} ${esc(b.name||"")}</option>`).join("")}</select></div></div>
+ <div><label for="branch">Station</label><select id="branch">${branchOpts()}</select></div></div><div id="follow">${followMsg()}</div>
  ${person("cashier","Cashier",draft.cashier)}${person("pa","Pump attendant (PA)",draft.pa)}
- ${S.emp.length?"":`<p class="mute" style="margin-top:10px">The HR list is not loaded. You can still type a name.</p>`}
+ <div id="tmsg">${listMsg()}</div>
  <div class="msg bad" id="err"></div></div>
- ${st?"":`<div class="card warn">Check which hose is on Pump 1 and Pump 2 before the first shift. <button class="wide" data-a="setup" style="margin-top:8px">Set up pumps</button></div>`}
+ <div id="setupbox">${setupBox()}</div>
  <button class="main" data-a="start">Next: dipstick</button>`}
  <div class="foot">${st?`<button data-a="setup">Pump setup</button>`:""}<button data-a="past">Past shifts</button></div>`;}
 
@@ -367,21 +408,24 @@ function go(step){S.cur.step=step;form=null;hoseOpen=null;if(step==="meter"||ste
 let busy=false;
 const A={
  sync(){if(user&&!syncErr){sync();return;}lastRead=view;view="login";render(true);if(user)sync();},
- back(){view=S.cur?"shift":"home";render(true);},home(){view="home";shown=null;form=null;render(true);},resume(){view="shift";render(true);},
+ back(){view=S.cur?"shift":"home";render(true);if(!S.cur)followOn();},home(){view="home";shown=null;form=null;render(true);followOn();},resume(){view="shift";render(true);},
  async logout(){await sb.auth.signOut();user=null;roles=[];A.back();},
- shift(v){draft.shift=v;render();},
+ shift(v){draft.shift=v;draft.touched=true;softHome();},
+ useToday(){draft.date=today();draft.touched=true;softHome();},reload(){loadLists();},
  setup(){view="setup";form={hoses:structuredClone(S.setup[draft.branch]?.hoses||defaultHoses(draft.branch))};render(true);},
  hadd(v){form.hoses.push({id:"h"+(Math.max(0,...form.hoses.map(h=>+h.id.slice(1)))+1),pump:+v,product:"U",on:true});render();},hdel(v){form.hoses.splice(+v,1);render();},
  hsave(){if(!form.hoses.some(h=>h.on))return err("Switch on at least one hose.");S.setup[draft.branch]={hoses:form.hoses,dirty:true};store();sync();A.home();},
  async start(){
   const d=draft,b=S.branches.find(x=>x.code===d.branch),st=S.setup[d.branch];
-  if(!d.shift)return err("Choose AM, PM or GY.");if(!d.date)return err("Choose the date.");if(!d.cashier)return err("Choose the cashier from the list.");if(!d.pa)return err("Choose the pump attendant from the list.");
+  if(!d.shift)return err("Choose AM, PM or GY.");if(!d.date)return err("Choose the date.");const cont=d.last&&!d.last.closed_at&&rank(d.last)===rank({shift_date:d.date,shift:d.shift});
+  if(!cont&&!d.cashier)return err("Choose the cashier from the list.");if(!cont&&!d.pa)return err("Choose the pump attendant from the list.");
   if(!st)return A.setup();
   if(S.hist.some(r=>r.branch_code===b.code&&r.shift_date===d.date&&r.shift===d.shift))return err("This shift is already closed. Check the date and shift.");
   if(user&&isUuid(b.id))try{const {data}=await sb.from("gs_shift_reports").select("rev, status, data").eq("branch_id",b.id).eq("shift_date",d.date).eq("shift_code",d.shift).maybeSingle();
    if(data?.status==="closed")return err("This shift is already closed. Check the date and shift.");
    if(data){S.cur=fromCloud(data);store();view="shift";return render(true);}}catch(e){}
-  const p=await lastShift(b);
+  if(!d.cashier||!d.pa)return err("The open shift could not be loaded. Check the signal and try again.");
+  const p=await lastShift(b,d);
   S.cur={id:uid(),branch_id:b.id,branch_code:b.code,shift_date:d.date,shift:d.shift,cashier:d.cashier,pa:d.pa,hoses:structuredClone(st.hoses),prices:{...(p?.prices||{})},dipOpen:{},dipClose:{},mOpen:{},mClose:{},moves:[],denom:{},counts:[],note:"",opened_at:new Date().toISOString(),closed_at:null,
    last:p?{dip:Object.fromEntries(Object.entries(p.dipClose).map(([k,v])=>[k,v.l])),m:Object.fromEntries(Object.entries(p.mClose).map(([k,v])=>[k,{l:v.l,s:v.s}]))}:null};
   S.lastBranch=b.code;view="shift";draft={branch:b.code,date:today(),shift:null,cashier:null,pa:null};go("dip");},
@@ -426,14 +470,14 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
 document.addEventListener("submit",async e=>{e.preventDefault();if(!sb)return err("No connection. Try again when online.");const b=e.target.querySelector("button");b.disabled=true;try{await login($("#em").value.trim(),$("#pw").value);A.back();sync();}catch(x){err("Sign in failed: "+x.message);b.disabled=false;}});
 document.addEventListener("focusin",e=>{if(e.target.dataset.who)suggest(e.target);});
 function suggest(t){const q=t.value.split(" · ")[0].trim().toLowerCase(),k=t.dataset.who;
- const a=S.emp.filter(x=>!q||(x.full_name||"").toLowerCase().includes(q)||String(x.tm_number||"").toLowerCase().includes(q)).slice(0,6).map(x=>({id:x.id,name:x.full_name,tm:x.tm_number}));
+ const a=S.emp.filter(x=>!q||(x.full_name||"").toLowerCase().includes(q)||String(x.tm_number||"").toLowerCase().includes(q)).map(x=>({id:x.id,name:x.full_name,tm:x.tm_number}));
  const raw=t.value.trim();if(raw.length>1&&!raw.includes(" · ")&&!a.some(x=>x.name.toLowerCase()===q))a.push({id:null,name:raw,tm:null});
  $("#"+k+"_s").innerHTML=a.map(x=>`<button type="button" data-k="${k}" data-pick="${esc(JSON.stringify(x))}">${x.id?`${esc(x.name)} <span class="mute">${esc(x.tm||"")}</span>`:`Use “${esc(x.name)}” (not in HR list)`}</button>`).join("");}
 document.addEventListener("input",async e=>{const t=e.target,d=t.dataset,r=S.cur;
  const er=$("#err");if(er)er.textContent="";
  if(d.who){if(d.who==="fwho")form.who=null;else draft[d.who]=null;return suggest(t);}
- if(t.id==="date")draft.date=t.value;
- if(t.id==="branch"){draft.branch=t.value;S.lastBranch=t.value;store();render();}
+ if(t.id==="date"){draft.date=t.value;draft.touched=true;}
+ if(t.id==="branch"){draft.branch=t.value;S.lastBranch=t.value;draft.touched=false;draft.last=null;store();render();followOn();}
  if(d.hon)form.hoses[d.hon].on=t.checked;if(d.hp)form.hoses[d.hp].product=t.value;
  if(d.f)form[d.f]=t.value;
  if(d.hf){hoseOpen[d.hf]=t.value;hoseOpen.typed[d.hf]=true;}
@@ -447,8 +491,8 @@ document.addEventListener("input",async e=>{const t=e.target,d=t.dataset,r=S.cur
 document.addEventListener("focusout",e=>{const t=e.target,d=t.dataset;if(d&&(d.dl||d.price||d.hf==="l"||d.hf==="s"||d.f==="liters"||d.f==="amount")){const n=num(t.value);if(n!=null){setTimeout(()=>{if(document.activeElement!==t)t.value=f2(n);},0);if(d.hf)hoseOpen&&(hoseOpen[d.hf]=f2(n));if(d.f)form&&(form[d.f]=f2(n));}}});
 document.addEventListener("change",async e=>{const k=e.target.dataset?.photo;if(!k||!e.target.files[0])return;const target=k==="hose"?hoseOpen:form,file=e.target.files[0];
  try{const d=await shrink(file),id=uid();await photoPut(id,d);target.photo=id;if(k==="hose"){target.warn="";target.ai=null;target.typed={};target.l=target.s="";}render();if(k==="hose")readMeter(target,await shrink(file,1600,.85));}catch(x){const m=$("#herr")||$("#err");if(m)m.textContent=x.message;}});
-addEventListener("online",sync);addEventListener("offline",head);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(view==="home"&&!S.cur&&!draft.shift){draft.date=today();render();}sync();}});
+addEventListener("online",()=>{if(!S.emp.length)loadLists();sync();});addEventListener("offline",head);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(view==="home"&&!S.cur){if(!S.emp.length)loadLists();followOn();}sync();}});
 boot();
 </script>
 </body>
