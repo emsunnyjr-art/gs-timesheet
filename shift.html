@@ -21,6 +21,7 @@ p{margin:0 0 12px}.mute{color:var(--mute);font-size:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 12px}
 label,.lab{display:block;font-size:14px;font-weight:600;margin:12px 0 5px}
 input,select,textarea{width:100%;min-height:48px;padding:10px 12px;border:1px solid #9aa8b4;border-radius:9px;background:#fff;color:var(--ink);font:inherit;font-size:17px}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;height:48px;text-align:left}input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}select{height:48px}
 input.n{text-align:right;font-variant-numeric:tabular-nums}
 input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid #8fc0f2;outline-offset:1px}
 input[type=checkbox]{width:24px;height:24px;min-height:0;flex:none}
@@ -158,13 +159,15 @@ function loadLists(){if(lists.busy)return lists.done;lists.busy=true;lists.err="
   let last="";
   for(const c of [pub,user?sb:null,pub].filter(Boolean)){  // try without login, then with it, then once more
    try{
-    const [b,e]=await within(Promise.all([c.from("branches").select("id, code, name").order("code"),c.from("employees").select("id, full_name, tm_number").eq("status","active").order("full_name")]));
+    const [b,e]=await within(Promise.all([c.from("branches").select("id, code, name").order("code"),c.from("employees").select("id, full_name, tm_number, home_branch_id, posts(name)").eq("status","active").order("full_name")]));
+    if(b.data?.length)S.codes=Object.fromEntries(b.data.map(x=>[x.id,x.code]));
     const gs=(b.data||[]).filter(x=>/^GS\d/i.test(x.code));if(gs.length)S.branches=gs;
     if(e.data?.length){S.emp=e.data;last="";break;}
     last=e.error?.message||"The list came back empty.";
    }catch(x){last=x.message||String(x);}}
   if(!S.branches.some(b=>b.code===draft.branch))draft.branch=S.branches[0].code;
-  lists.err=last;lists.busy=false;store();softHome();})();}
+  lists.err=/schema cache/i.test(last)?"The database is not answering right now. The app tries again every 15 seconds.":last;lists.busy=false;store();softHome();
+  if(last){clearTimeout(lists.t);lists.t=setTimeout(async()=>{if(document.hidden||view!=="home"||S.emp.length)return;await loadLists();if(S.emp.length)followOn();},15000);}})();}
 /* One phone per station. The database refuses saves from any other phone. */
 const phoneSt=code=>S.phone[code]?.st||"unknown";
 const canSet=code=>{const id=S.branches.find(b=>b.code===code)?.id;return roles.some(r=>["owner","manager"].includes(r.role)&&(!r.branch_id||r.branch_id===id));};
@@ -487,13 +490,31 @@ async reread(){const o=hoseOpen,d=await photoGet(o.photo);if(d)readMeter(o,d);},
  zoom(v,el){el.classList.toggle("zoom");}
 };
 document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]");if(b){if(busy)return;busy=true;try{await A[b.dataset.a](b.dataset.v,b);}finally{busy=false;}return;}
+ const al=e.target.closest("[data-all]");if(al){showAll=al.dataset.all;return suggest($("#"+showAll));}
  const s=e.target.closest("[data-pick]");if(s){const k=s.dataset.k,x=JSON.parse(s.dataset.pick);if(k==="fwho")form.who=x;else draft[k]=x;$("#"+k).value=x.name+(x.tm?" · "+x.tm:"");$("#"+k+"_s").innerHTML="";}});
 document.addEventListener("submit",async e=>{e.preventDefault();if(!sb)return err("No connection. Try again when online.");const b=e.target.querySelector("button");b.disabled=true;try{await login($("#em").value.trim(),$("#pw").value);A.back();sync();}catch(x){err("Sign in failed: "+x.message);b.disabled=false;}});
-document.addEventListener("focusin",e=>{if(e.target.dataset.who)suggest(e.target);});
-function suggest(t){const q=t.value.split(" · ")[0].trim().toLowerCase(),k=t.dataset.who;
- const a=S.emp.filter(x=>!q||(x.full_name||"").toLowerCase().includes(q)||String(x.tm_number||"").toLowerCase().includes(q)).map(x=>({id:x.id,name:x.full_name,tm:x.tm_number}));
+document.addEventListener("focusin",e=>{if(e.target.dataset.who){showAll="";loadRoster();suggest(e.target);}});
+/* People of a station: home station set in HR, plus anyone rostered there that day (same rule as the Timesheet page) */
+const roster={};
+const slot=()=>S.cur&&view==="shift"?{code:S.cur.branch_code,date:S.cur.shift_date,shift:S.cur.shift}:{code:draft.branch,date:draft.date,shift:draft.shift};
+const shiftOf=l=>{l=String(l||"").toUpperCase();return /^(AM|MORN)/.test(l)?"AM":/^(PM|AFT)/.test(l)?"PM":/^(GY|GRAVE|NIGHT)/.test(l)?"GY":"";};
+async function loadRoster(){const {code,date}=slot(),k=code+date,b=S.branches.find(x=>x.code===code);if(roster[k]||!pub||!date||!isUuid(b?.id||""))return;
+ try{const q=cols=>within(pub.from("roster_assignments").select(cols).eq("assignment_date",date).eq("branch_id",b.id).neq("status","cancelled"));
+  let {data,error}=await q("employee_id, status, posts(name), shifts(shift_label)");if(error)({data}=await q("employee_id, status, shifts(shift_label)"));
+  if(data){roster[k]=data;const f=document.activeElement;if(f?.dataset?.who)suggest(f);}}catch(e){}}
+function people(){const {code,date,shift}=slot(),bid=S.branches.find(b=>b.code===code)?.id,rows=roster[code+date]||[];
+ return S.emp.map(x=>{const r=rows.filter(a=>a.employee_id===x.id),now=shift&&r.find(a=>shiftOf(a.shifts?.shift_label)===shift),any=now||r[0],home=!!bid&&x.home_branch_id===bid;
+  return{id:x.id,name:x.full_name||"",tm:x.tm_number,crew:home||r.length>0,rank:now?0:any?1:2,
+   info:[any?.posts?.name||x.posts?.name,any&&`on roster ${any.shifts?.shift_label||""}`.trim(),!home&&(S.codes||{})[x.home_branch_id]].filter(Boolean).join(", ")};}).sort((a,b)=>a.rank-b.rank);}
+let showAll="";
+function suggest(t){const q=t.value.split(" · ")[0].trim().toLowerCase(),k=t.dataset.who,P=people(),hit=x=>!q||x.name.toLowerCase().includes(q)||String(x.tm||"").toLowerCase().includes(q);
+ const crew=P.filter(x=>x.crew),others=P.filter(x=>!x.crew&&hit(x)),none=S.emp.length&&!crew.length;let a=crew.filter(hit);
+ // others: when asked for, when the station has nobody set, or when a typed name is not in this station
+ const open=showAll===k||none||(q&&(k==="fwho"||!a.length));if(open)a=a.concat(others);
  const raw=t.value.trim();if(raw.length>1&&!raw.includes(" · ")&&!a.some(x=>x.name.toLowerCase()===q))a.push({id:null,name:raw,tm:null});
- $("#"+k+"_s").innerHTML=a.map(x=>`<button type="button" data-k="${k}" data-pick="${esc(JSON.stringify(x))}">${x.id?`${esc(x.name)} <span class="mute">${esc(x.tm||"")}</span>`:`Use “${esc(x.name)}” (not in HR list)`}</button>`).join("");}
+ $("#"+k+"_s").innerHTML=(none?`<div class="msg warn" style="margin:0;border-radius:0">No one is set to ${esc(slot().code)} in HR Admin yet, so all TMs are shown.</div>`:"")
+  +a.map(x=>`<button type="button" data-k="${k}" data-pick="${esc(JSON.stringify({id:x.id,name:x.name,tm:x.tm}))}">${x.id?`${esc(x.name)} <span class="mute">${esc([x.tm,x.info].filter(Boolean).join(" · "))}</span>`:`Use “${esc(x.name)}” (not in HR list)`}</button>`).join("")
+  +(!open&&others.length&&!q?`<button type="button" data-all="${k}" style="color:var(--main)">Reliever from another station</button>`:"");}
 document.addEventListener("input",async e=>{const t=e.target,d=t.dataset,r=S.cur;
  const er=$("#err");if(er)er.textContent="";
  if(d.who){if(d.who==="fwho")form.who=null;else draft[d.who]=null;return suggest(t);}
