@@ -95,8 +95,11 @@ const val=v=>v==null?"":f2(v);
 const KEY="gs_shift_v1";
 let S={setup:{},cur:null,hist:[],emp:[],branches:[{id:"GS1",code:"GS1",name:"Powerfill"},{id:"GS2",code:"GS2",name:"Carissa"}],lastBranch:null};
 try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||"{}"));}catch(e){}
+if(!S.device)S.device=uid()+uid();        // this phone's key, kept on this phone only
+if(!S.phone)S.phone={};
 let storeOk=true;
 function store(){try{localStorage.setItem(KEY,JSON.stringify(S));storeOk=true;}catch(e){storeOk=false;}}
+store();
 const mem={};                                // photo cache, and fallback when IndexedDB is unavailable
 const idb=new Promise(res=>{try{const q=indexedDB.open("gs_shift",1);q.onupgradeneeded=()=>q.result.createObjectStore("p");q.onsuccess=()=>res(q.result);q.onerror=()=>res(null);}catch(e){res(null);}});
 async function pOp(mode,fn){const d=await idb;if(!d)return null;return new Promise(res=>{try{const t=d.transaction("p",mode),q=fn(t.objectStore("p"));t.oncomplete=()=>res(q.result??true);t.onerror=t.onabort=()=>res(null);}catch(e){res(null);}});}
@@ -162,6 +165,19 @@ function loadLists(){if(lists.busy)return lists.done;lists.busy=true;lists.err="
    }catch(x){last=x.message||String(x);}}
   if(!S.branches.some(b=>b.code===draft.branch))draft.branch=S.branches[0].code;
   lists.err=last;lists.busy=false;store();softHome();})();}
+/* One phone per station. The database refuses saves from any other phone. */
+const phoneSt=code=>S.phone[code]?.st||"unknown";
+const canSet=code=>{const id=S.branches.find(b=>b.code===code)?.id;return roles.some(r=>["owner","manager"].includes(r.role)&&(!r.branch_id||r.branch_id===id));};
+async function phoneCheck(code){const b=S.branches.find(x=>x.code===code);if(!user||!sb||!isUuid(b?.id||""))return;
+ try{const {data,error}=await within(sb.rpc("gs_shift_phone_status",{p_branch:b.id,p_device:S.device}));
+  if(error)S.phone[code]={...S.phone[code],err:error.code==="PGRST202"?"The phone lock is not set up in the database yet. Run shift-phone-lock.sql.":error.message};else S.phone[code]=data;store();}catch(e){}}
+function phoneBox(){const c=draft.branch,p=S.phone[c]||{},st=phoneSt(c);
+ if(st==="this")return "";
+ if(p.err)return `<div class="card bad">${esc(p.err)}</div>`;
+ if(!user)return `<div class="card warn">Only the ${esc(c)} phone can enter shifts. Sign in so the app can check this phone.<button class="wide" data-a="sync" style="margin-top:8px">Sign in</button></div>`;
+ if(st==="unknown")return `<div class="card warn">Checking if this is the ${esc(c)} phone… If this stays, check the signal.</div>`;
+ const none=st==="none",t=none?`No phone is set for ${esc(c)} yet. Only one phone can enter its shifts.`:`This is not the ${esc(c)} phone. You can view past shifts here, but not enter them.`;
+ return `<div class="card warn">${t}${!canSet(c)?` Ask the owner or a manager to sign in and set it.`:draft.sure?`<p style="margin:8px 0">The old phone will stop working for ${esc(c)}. First make sure it shows "Saved online", or its unsent entries will be lost.</p><button class="wide" data-a="phoneSet">Yes, change the ${esc(c)} phone</button>`:`<button class="wide" data-a="${none?"phoneSet":"phoneAsk"}" style="margin-top:8px">${none?`Make this the ${esc(c)} phone`:`Use this phone for ${esc(c)} instead`}</button>`}</div>`;}
 /* Next shift follows the last one recorded: AM, PM, GY, then AM of the next day */
 const ORD={AM:1,PM:2,GY:3},rank=r=>r.shift_date+ORD[r.shift];
 const newest=a=>a.reduce((m,r)=>!m||rank(r)>rank(m)?r:m,null);
@@ -175,7 +191,7 @@ async function recorded(b){ // shifts of this station, on this phone and online
  return a;}
 async function followOn(){
  const code=draft.branch,b=S.branches.find(x=>x.code===code);if(!b)return;
- const l=newest(await recorded(b));if(draft.branch!==code)return;   // station changed meanwhile
+ const [a]=await Promise.all([recorded(b),phoneCheck(code)]),l=newest(a);if(draft.branch!==code)return;   // station changed meanwhile
  draft.last=l;if(!draft.touched){const n=l?nextOf(l):{date:today(),shift:null};draft.date=n.date;draft.shift=n.shift;}
  softHome();}
 function followMsg(){const l=draft.last;if(!l)return "";
@@ -187,7 +203,7 @@ const listMsg=()=>S.emp.length?"":lists.busy?`<div class="msg warn">Loading the 
 function softHome(){if(view!=="home"||S.cur||!$("#follow"))return;
  document.querySelectorAll('[data-a="shift"]').forEach(b=>{const on=b.dataset.v===draft.shift;b.classList.toggle("on",on);b.setAttribute("aria-pressed",on);});
  $("#date").value=draft.date;$("#branch").innerHTML=branchOpts();$("#follow").innerHTML=followMsg();$("#tmsg").innerHTML=listMsg();
- $("#setupbox").innerHTML=setupBox();
+ $("#setupbox").innerHTML=setupBox();$("#phonebox").innerHTML=phoneBox();$("#next").disabled=phoneSt(draft.branch)!=="this";
  const f=document.activeElement;if(f?.dataset?.who)suggest(f);}
 const branchOpts=()=>S.branches.map(b=>`<option value="${esc(b.code)}" ${b.code===draft.branch?"selected":""}>${esc(b.code)} ${esc(b.name||"")}</option>`).join("");
 const setupBox=()=>S.setup[draft.branch]?"":`<div class="card warn">Check which hose is on Pump 1 and Pump 2 before the first shift. <button class="wide" data-a="setup" style="margin-top:8px">Set up pumps</button></div>`;
@@ -210,12 +226,13 @@ async function pushReport(r){
   const blob=await (await fetch(d)).blob();
   const {error}=await sb.storage.from("shift-photos").upload(photoPath(r,id),blob,{contentType:"image/jpeg"});
   if(error&&!/exist|duplicate/i.test(error.message))throw error;r._up.push(id);}
- const sent=r.savedAt,row={branch_id:r.branch_id,shift_date:r.shift_date,shift_code:r.shift,status:r.closed_at?"closed":"open",cashier_name:r.cashier.name,pa_name:r.pa.name,data:clean(r),summary:r.closed_at?calc(r):null,opened_at:r.opened_at,closed_at:r.closed_at||null};
+ const sent=r.savedAt,row={branch_id:r.branch_id,shift_date:r.shift_date,shift_code:r.shift,status:r.closed_at?"closed":"open",cashier_name:r.cashier.name,pa_name:r.pa.name,data:clean(r),summary:r.closed_at?calc(r):null,opened_at:r.opened_at,closed_at:r.closed_at||null,device_key:S.device};
  const T=sb.from("gs_shift_reports");let res;
  if(r._rev)res=await T.update({...row,rev:r._rev+1}).eq("id",r.id).eq("rev",r._rev).select("rev");
  else res=await T.insert({id:r.id,...row,rev:1}).select("rev");
  if(!res.error&&res.data?.length)r._rev=res.data[0].rev;
  else{ // lost reply, another phone, or refused
+  if(res.error&&/station phone/.test(res.error.message)){S.phone[r.branch_code]={st:"other"};if(r===S.cur&&view==="shift")render();}
   if(res.error&&res.error.code!=="23505")throw res.error;
   const q=await sb.from("gs_shift_reports").select("id, rev, data").eq("branch_id",r.branch_id).eq("shift_date",r.shift_date).eq("shift_code",r.shift).maybeSingle();
   if(q.error)throw q.error;
@@ -247,8 +264,9 @@ function head(){
  $("#hSteps").innerHTML=r?STEPS.map((s,i)=>`<i class="${i<=STEPS.indexOf(r.step)?"on":""}"></i>`).join(""):"";}
 function render(top){
  const V={home:vHome,setup:vSetup,login:vLogin,past:vPast,one:vOne,shift:()=>form?vForm():({dip:()=>vDip("dipOpen"),meter:()=>vMeter("mOpen"),duty:vDuty,cmeter:()=>vMeter("mClose"),cdip:()=>vDip("dipClose"),cash:vCash,result:vResult})[S.cur.step]()};
- const c=S.cur?._conflict&&view==="shift"?`<div class="card warn"><h2>Another copy of this shift is online</h2><p>It was opened or changed on another phone. Yours is still saved here but is not being sent.</p>${S.cur._conflict.data?`<button class="wide" data-a="takeCloud">Use the online copy</button>`:""}</div>`:"";
- $("#app").innerHTML=c+V[view]();head();
+ const c=S.cur?._conflict&&view==="shift"?`<div class="card warn"><h2>Another copy of this shift is online</h2><p>It was changed somewhere else. Yours is still saved here but is not being sent.</p>${S.cur._conflict.data?`<button class="wide" data-a="takeCloud">Use the online copy</button>`:""}</div>`:"";
+ const w=view==="shift"&&S.cur&&phoneSt(S.cur.branch_code)==="other"?`<div class="card bad"><h2>Not the ${esc(S.cur.branch_code)} phone</h2><p style="margin:0">Entries made here are not being sent. Continue on the ${esc(S.cur.branch_code)} phone.</p></div>`:"";
+ $("#app").innerHTML=w+c+V[view]();head();
  document.querySelectorAll("img[data-p]").forEach(async i=>{const d=await photoGet(i.dataset.p);if(d)i.src=d;else if(user&&shown){const {data}=await sb.storage.from("shift-photos").createSignedUrl(photoPath(shown,i.dataset.p),300);if(data)i.src=data.signedUrl;}});
  if(top)scrollTo(0,0);}
 const err=t=>{const e=$("#err");if(e){e.className="msg bad";e.textContent=t;e.scrollIntoView({block:"center"});}};
@@ -257,7 +275,7 @@ const person=(k,label,v)=>`<label for="${k}">${label}</label><input id="${k}" da
 function vHome(){
  const st=S.setup[draft.branch];
  return `${S.cur?`<div class="card ok"><h2>Shift still open</h2><p>${esc(S.cur.branch_code)} ${S.cur.shift}, ${niceDate(S.cur.shift_date)}, ${esc(S.cur.cashier.name)}</p><button class="main" data-a="resume">Continue this shift</button></div>`:`
- <h1>Start shift</h1>
+ <h1>Start shift</h1><div id="phonebox">${phoneBox()}</div>
  <div class="card"><div class="lab" style="margin-top:0">Shift</div><div class="seg big">${["AM","PM","GY"].map(x=>`<button data-a="shift" data-v="${x}" class="${draft.shift===x?"on":""}" aria-pressed="${draft.shift===x}">${x}</button>`).join("")}</div>
  <div class="two"><div><label for="date">Date</label><input type="date" id="date" value="${draft.date}"></div>
  <div><label for="branch">Station</label><select id="branch">${branchOpts()}</select></div></div><div id="follow">${followMsg()}</div>
@@ -265,7 +283,7 @@ function vHome(){
  <div id="tmsg">${listMsg()}</div>
  <div class="msg bad" id="err"></div></div>
  <div id="setupbox">${setupBox()}</div>
- <button class="main" data-a="start">Next: dipstick</button>`}
+ <button class="main" id="next" data-a="start" ${phoneSt(draft.branch)==="this"?"":"disabled"}>Next: dipstick</button>`}
  <div class="foot">${st?`<button data-a="setup">Pump setup</button>`:""}<button data-a="past">Past shifts</button></div>`;}
 
 function vSetup(){
@@ -411,12 +429,15 @@ const A={
  back(){view=S.cur?"shift":"home";render(true);if(!S.cur)followOn();},home(){view="home";shown=null;form=null;render(true);followOn();},resume(){view="shift";render(true);},
  async logout(){await sb.auth.signOut();user=null;roles=[];A.back();},
  shift(v){draft.shift=v;draft.touched=true;softHome();},
+ phoneAsk(){draft.sure=true;softHome();},
+ async phoneSet(){const c=draft.branch,b=S.branches.find(x=>x.code===c);const {error}=await sb.rpc("gs_shift_phone_set",{p_branch:b.id,p_device:S.device});draft.sure=false;if(error){softHome();return err(error.message);}await followOn();},
  useToday(){draft.date=today();draft.touched=true;softHome();},reload(){loadLists();},
  setup(){view="setup";form={hoses:structuredClone(S.setup[draft.branch]?.hoses||defaultHoses(draft.branch))};render(true);},
  hadd(v){form.hoses.push({id:"h"+(Math.max(0,...form.hoses.map(h=>+h.id.slice(1)))+1),pump:+v,product:"U",on:true});render();},hdel(v){form.hoses.splice(+v,1);render();},
  hsave(){if(!form.hoses.some(h=>h.on))return err("Switch on at least one hose.");S.setup[draft.branch]={hoses:form.hoses,dirty:true};store();sync();A.home();},
  async start(){
   const d=draft,b=S.branches.find(x=>x.code===d.branch),st=S.setup[d.branch];
+  if(phoneSt(d.branch)!=="this")return err("Shifts can only be entered on the station phone.");
   if(!d.shift)return err("Choose AM, PM or GY.");if(!d.date)return err("Choose the date.");const cont=d.last&&!d.last.closed_at&&rank(d.last)===rank({shift_date:d.date,shift:d.shift});
   if(!cont&&!d.cashier)return err("Choose the cashier from the list.");if(!cont&&!d.pa)return err("Choose the pump attendant from the list.");
   if(!st)return A.setup();
@@ -477,7 +498,7 @@ document.addEventListener("input",async e=>{const t=e.target,d=t.dataset,r=S.cur
  const er=$("#err");if(er)er.textContent="";
  if(d.who){if(d.who==="fwho")form.who=null;else draft[d.who]=null;return suggest(t);}
  if(t.id==="date"){draft.date=t.value;draft.touched=true;}
- if(t.id==="branch"){draft.branch=t.value;S.lastBranch=t.value;draft.touched=false;draft.last=null;store();render();followOn();}
+ if(t.id==="branch"){draft.branch=t.value;S.lastBranch=t.value;draft.touched=false;draft.sure=false;draft.last=null;store();render();followOn();}
  if(d.hon)form.hoses[d.hon].on=t.checked;if(d.hp)form.hoses[d.hp].product=t.value;
  if(d.f)form[d.f]=t.value;
  if(d.hf){hoseOpen[d.hf]=t.value;hoseOpen.typed[d.hf]=true;}
