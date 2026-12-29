@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GS Shift</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="logo.png">
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#566573;--line:#cfd7de;--main:#0b5cad;--main-ink:#fff;--soft:#e4eef9;
+ --ok:#17703a;--okbg:#e2f3e8;--bad:#b3261e;--badbg:#fbe6e4;--warn:#7a4b00;--warnbg:#fff1d2;--D:#b7791f;--P:#c0392b;--U:#1e8449}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:calc(8px + env(safe-area-inset-top)) 16px 8px}
+.hin{max-width:560px;margin:auto}.row{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.hin b{font-size:17px}.sync{border:0;background:none;color:var(--main);font-size:13px;padding:0;text-align:right;height:40px;min-height:0;white-space:nowrap;flex:none}.hin .row{height:40px}#hTitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.steps{display:flex;gap:4px;margin-top:4px}.steps i{flex:1;height:5px;border-radius:3px;background:var(--line)}.steps i.on{background:var(--main)}
+main{max-width:560px;margin:auto;padding:16px 16px calc(40px + env(safe-area-inset-bottom))}
+h1{font-size:22px;line-height:1.25;margin:4px 0 4px}h2{font-size:17px;margin:0 0 8px}
+p{margin:0 0 12px}.mute{color:var(--mute);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 12px}
+label,.lab{display:block;font-size:14px;font-weight:600;margin:12px 0 5px}
+input,select,textarea{width:100%;min-height:48px;padding:10px 12px;border:1px solid #9aa8b4;border-radius:9px;background:#fff;color:var(--ink);font:inherit;font-size:17px}
+input.n{text-align:right;font-variant-numeric:tabular-nums}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid #8fc0f2;outline-offset:1px}
+input[type=checkbox]{width:24px;height:24px;min-height:0;flex:none}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.two>*{min-width:0}
+button{font-family:inherit;font-size:16px;font-weight:600;line-height:1.2;min-height:48px;border-radius:9px;border:1px solid #9aa8b4;background:#fff;color:var(--ink);padding:10px 14px;cursor:pointer}
+button.main{background:var(--main);border-color:var(--main);color:var(--main-ink);width:100%;min-height:54px;font-size:17px}
+button.wide{width:100%}button.link{border:0;background:none;color:var(--main);padding:8px 0;min-height:44px}
+button:disabled{opacity:.45}
+.seg{display:flex;gap:8px}.seg button{flex:1;min-width:0;padding:10px 6px}.seg button.on{background:var(--main);border-color:var(--main);color:#fff}
+.seg.big button{min-height:64px;font-size:20px}
+.cats{display:flex;flex-wrap:wrap;gap:8px}.cats button{min-height:44px;padding:8px 12px;font-size:15px}.cats button.on{background:var(--main);border-color:var(--main);color:#fff}
+.act{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.act button{min-height:64px;text-align:left}.act button:last-child:nth-child(odd){grid-column:1/-1}
+.pd{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:7px}
+.D{background:var(--D)}.P{background:var(--P)}.U{background:var(--U)}
+.msg{border-radius:9px;padding:10px 12px;margin:10px 0 0;font-size:15px}.msg:empty{display:none}
+.bad{background:var(--badbg);color:var(--bad)}.ok{background:var(--okbg);color:var(--ok)}.warn{background:var(--warnbg);color:var(--warn)}
+.shot{width:100%;max-height:340px;object-fit:contain;background:#14202b;border-radius:9px;display:block;margin-top:8px}
+.shot.zoom{position:fixed;inset:0;z-index:20;max-height:none;height:100%;border-radius:0;margin:0}
+.file{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:52px;border:2px dashed var(--main);border-radius:9px;color:var(--main);font-weight:600;background:var(--soft);margin:8px 0 0;padding:8px;text-align:center}
+.file input{position:absolute;inset:0;opacity:0;height:100%;cursor:pointer}
+.sug{border:1px solid var(--line);border-radius:9px;margin-top:4px;overflow:hidden}.sug:empty{display:none}
+.sug button{display:block;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;font-weight:500}.sug button:last-child{border:0}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}th:first-child,td:first-child{text-align:left;padding-left:0}th:last-child,td:last-child{padding-right:0}
+th{font-size:13px;color:var(--mute)}tr.t td{font-weight:700;border-top:2px solid var(--ink)}
+.item{display:flex;gap:10px;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}.item.void{color:var(--mute);text-decoration:line-through}
+.item>div:first-child{min-width:0;overflow-wrap:anywhere}.amt{text-align:right;white-space:nowrap;font-weight:700}
+.big{font-size:27px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
+.den{display:grid;grid-template-columns:64px 1fr 104px;gap:8px;align-items:center;margin-bottom:8px}.den b,.den span{text-align:right;font-variant-numeric:tabular-nums}
+.foot{display:grid;gap:8px;margin-top:16px}
+</style>
+</head>
+<body>
+<header><div class="hin"><div class="row"><b id="hTitle">GS Shift</b><button class="sync" id="hSync" data-a="sync"></button></div><div class="steps" id="hSteps"></div></div></header>
+<main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+"use strict";
+/* ===== Settings ===== */
+const SB_URL="https://cztkovsjxuaiburaudgk.supabase.co", SB_KEY="sb_publishable_eBOzdnFAdfFavl2QAYY6bA_lfAIJUhh";
+const PROD={D:"Diesel",P:"Premium",U:"Unleaded"}, ORDER=["D","P","U"];
+const DENOMS=[1000,500,200,100,50,20,10,5,1,0.25];
+const HOSE_LIMIT=20000;                     // one hose over this in one shift = likely misread
+const DIP_OK=20;                            // liters; dipstick difference treated as normal
+const PURPOSES=["Company truck","Service vehicle","Generator","Heavy equipment","Other"];
+const KINDS={
+ fuel_out:{t:"Fuel taken out",cats:["Company use","Lent to other station","Sold on credit","Pump test (returned to tank)","Other"]},
+ fuel_in:{t:"Fuel came in",cats:["Supplier delivery","Borrowed from other station","Returned to us"]},
+ cash_out:{t:"Money out",cats:["Cash advance","Supplies or bills","Given to management","Bank deposit","Other"]},
+ cash_in:{t:"Money in",cats:["Change fund","Credit collected","Other"]},
+ gcash:{t:"GCash payment",cats:["GCash"]}};
+const STEPS=["dip","meter","duty","cmeter","cdip","cash","result"];
+const defaultHoses=code=>(code==="GS1"?["1U0","1D1"]:[]).concat(["2U1","2P1","2P1","2U1"]).map((x,i)=>({id:"h"+(i+1),pump:+x[0],product:x[1],on:x[2]==="1"}));
+
+/* ===== Small helpers ===== */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num=v=>{const s=String(v??"").replace(/[,\s₱]/g,"");return /^\d*\.?\d+$|^\d+\.$/.test(s)?+s:null;};
+const r2=n=>Math.round((n+Number.EPSILON)*100)/100;
+const f2=n=>Number(n||0).toLocaleString("en-PH",{minimumFractionDigits:2,maximumFractionDigits:2});
+const peso=n=>(n<0?"−":"")+"₱"+f2(Math.abs(n||0));
+const lit=n=>(n<0?"−":"")+f2(Math.abs(n||0))+" L";
+const sgn=(n,f)=>(n>0?"+":"")+f(n);
+const today=()=>new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Manila"});
+const niceDate=d=>new Date(d+"T12:00:00").toLocaleDateString("en-PH",{month:"short",day:"numeric",year:"numeric"});
+const time=t=>new Date(t).toLocaleTimeString("en-PH",{hour:"numeric",minute:"2-digit",timeZone:"Asia/Manila"});
+const uid=()=>crypto.randomUUID?crypto.randomUUID():"10000000-1000-4000-8000-100000000000".replace(/[018]/g,c=>(+c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>+c/4).toString(16));
+const pd=p=>`<span class="pd ${p}"></span>`;
+const val=v=>v==null?"":f2(v);
+
+/* ===== Saved on the phone ===== */
+const KEY="gs_shift_v1";
+let S={setup:{},cur:null,hist:[],emp:[],branches:[{id:"GS1",code:"GS1",name:"Powerfill"},{id:"GS2",code:"GS2",name:"Carissa"}],lastBranch:null};
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||"{}"));}catch(e){}
+let storeOk=true;
+function store(){try{localStorage.setItem(KEY,JSON.stringify(S));storeOk=true;}catch(e){storeOk=false;}}
+const mem={};                                // photo cache, and fallback when IndexedDB is unavailable
+const idb=new Promise(res=>{try{const q=indexedDB.open("gs_shift",1);q.onupgradeneeded=()=>q.result.createObjectStore("p");q.onsuccess=()=>res(q.result);q.onerror=()=>res(null);}catch(e){res(null);}});
+async function pOp(mode,fn){const d=await idb;if(!d)return null;return new Promise(res=>{try{const t=d.transaction("p",mode),q=fn(t.objectStore("p"));t.oncomplete=()=>res(q.result??true);t.onerror=t.onabort=()=>res(null);}catch(e){res(null);}});}
+async function photoPut(id,data){mem[id]=data;return pOp("readwrite",s=>s.put(data,id));}
+async function photoGet(id){return mem[id]||(mem[id]=await pOp("readonly",s=>s.get(id))||undefined);}
+function shrink(file,max=1100,q=.7){return new Promise((res,rej)=>{const u=URL.createObjectURL(file),i=new Image();
+ i.onload=()=>{const k=Math.min(1,max/Math.max(i.width,i.height)),c=document.createElement("canvas");c.width=i.width*k;c.height=i.height*k;c.getContext("2d").drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL("image/jpeg",q));};
+ i.onerror=()=>rej(Error("That file could not be opened as a photo. Take the photo again."));i.src=u;});}
+
+/* ===== Calculation: the only place totals are computed ===== */
+const live=r=>r.moves.filter(m=>!m.void);
+const active=r=>r.hoses.filter(h=>h.on);
+const prods=r=>ORDER.filter(p=>active(r).some(h=>h.product===p));
+function calc(r){
+ const c={hoses:[],L:{D:0,P:0,U:0},S:{D:0,P:0,U:0},liters:0,sales:0,cashIn:0,cashOut:0,gcash:0,noCash:0,stock:{}};
+ for(const h of active(r)){const a=r.mOpen[h.id],b=r.mClose[h.id];if(!a||!b)continue;
+  const L=r2(b.l-a.l),P=r2(b.s-a.s);c.hoses.push({...h,L,P});c.L[h.product]=r2(c.L[h.product]+L);c.S[h.product]=r2(c.S[h.product]+P);c.liters=r2(c.liters+L);c.sales=r2(c.sales+P);}
+ const mv={D:{i:0,o:0},P:{i:0,o:0},U:{i:0,o:0}};
+ for(const m of live(r)){
+  if(m.kind==="cash_in")c.cashIn=r2(c.cashIn+m.amount);
+  if(m.kind==="cash_out")c.cashOut=r2(c.cashOut+m.amount);
+  if(m.kind==="gcash")c.gcash=r2(c.gcash+m.amount);
+  if(m.kind==="fuel_in")mv[m.product].i=r2(mv[m.product].i+m.liters);
+  if(m.kind==="fuel_out"){
+   if(m.via==="pump")c.noCash=r2(c.noCash+m.amount);          // on the meter, but nobody paid cash
+   if(m.via==="tank")mv[m.product].o=r2(mv[m.product].o+m.liters); // never passed the meter
+   if(m.cat.startsWith("Pump test"))mv[m.product].i=r2(mv[m.product].i+m.liters);}}
+ c.expCash=r2(c.sales+c.cashIn-c.cashOut-c.gcash-c.noCash);
+ c.count=countCash(r);c.cashDiff=r2(c.count-c.expCash);
+ for(const p of prods(r)){const o=r.dipOpen[p]?.l??0,exp=r2(o+mv[p].i-mv[p].o-c.L[p]),a=r.dipClose[p]?.l??null;
+  c.stock[p]={open:o,in:mv[p].i,out:mv[p].o,sold:c.L[p],exp,act:a,diff:a==null?null:r2(a-exp)};}
+ return c;}
+const countCash=r=>r2(DENOMS.reduce((t,d)=>t+d*(+r.denom[d]||0),0));
+
+/* ===== Cloud ===== */
+let sb=null,user=null,roles=[],syncing=false,again=false,syncErr="";
+try{sb=window.supabase.createClient(SB_URL,SB_KEY);}catch(e){}
+const isUuid=s=>/^[0-9a-f-]{36}$/i.test(s);
+const all=()=>[S.cur,...S.hist].filter(Boolean);
+const clean=r=>Object.fromEntries(Object.entries(r).filter(([k])=>k[0]!=="_"));
+function touch(){const r=S.cur;if(!r)return;r.savedAt=new Date().toISOString();r._dirty=true;store();head();clearTimeout(touch.t);touch.t=setTimeout(sync,800);}
+async function boot(){
+ render();if(!sb)return;
+ try{const {data}=await sb.auth.getSession();user=data?.session?.user||null;}catch(e){}
+ try{
+  const [b,e]=await Promise.all([sb.from("branches").select("id, code, name").order("code"),sb.from("employees").select("id, full_name, tm_number").eq("status","active").order("full_name")]);
+  const gs=(b.data||[]).filter(x=>/^GS\d/i.test(x.code));if(gs.length)S.branches=gs;
+  if(e.data?.length)S.emp=e.data;
+ }catch(e){}
+ if(!S.branches.some(b=>b.code===draft.branch))draft.branch=S.branches[0].code;
+ store();if(user)await loadRoles();await loadSetup();if(view==="home"&&!/INPUT|SELECT/.test(document.activeElement?.tagName))render();sync();}
+async function loadRoles(){try{const {data}=await sb.from("user_branch_roles").select("*").eq("user_id",user.id);roles=data||[];}catch(e){}}
+async function loadSetup(){if(!user)return;try{const {data}=await sb.from("gs_shift_setup").select("branch_id, hoses");for(const x of data||[]){const c=S.branches.find(b=>b.id===x.branch_id)?.code;if(c&&!S.setup[c]?.dirty)S.setup[c]={hoses:x.hoses};}store();}catch(e){}}
+async function login(email,pw){const {data,error}=await sb.auth.signInWithPassword({email,password:pw});if(error)throw error;user=data.user;await loadRoles();await loadSetup();}
+async function sync(){
+ if(syncing){again=true;return;}if(!sb||!user||!navigator.onLine){head();return;}
+ syncing=true;syncErr="";head();
+ try{
+  for(const [code,s] of Object.entries(S.setup)){const bid=S.branches.find(b=>b.code===code)?.id;if(!s.dirty||!isUuid(bid||""))continue;const {error}=await sb.from("gs_shift_setup").upsert({branch_id:bid,hoses:s.hoses,updated_at:new Date().toISOString()});if(error)syncErr=error.code==="42501"?"Pump setup is kept on this phone only. A manager login is needed to share it.":error.message;if(!error||error.code==="42501")s.dirty=false;}
+  for(const r of all())if(r._dirty&&!r._conflict)await pushReport(r);
+ }catch(e){syncErr=e.message||String(e);}
+ syncing=false;store();head();if(again){again=false;sync();}}
+function photoIds(r){return [...Object.values(r.mOpen),...Object.values(r.mClose),...r.moves].map(x=>x.photo).filter(Boolean);}
+async function pushReport(r){
+ if(!isUuid(r.branch_id)){const b=S.branches.find(b=>b.code===r.branch_code);if(!b||!isUuid(b.id))throw Error("Station list not loaded yet");r.branch_id=b.id;}
+ r._up=r._up||[];
+ for(const id of photoIds(r)){if(r._up.includes(id))continue;const d=await photoGet(id);if(!d)continue;
+  const blob=await (await fetch(d)).blob();
+  const {error}=await sb.storage.from("shift-photos").upload(photoPath(r,id),blob,{contentType:"image/jpeg"});
+  if(error&&!/exist|duplicate/i.test(error.message))throw error;r._up.push(id);}
+ const sent=r.savedAt,row={branch_id:r.branch_id,shift_date:r.shift_date,shift_code:r.shift,status:r.closed_at?"closed":"open",cashier_name:r.cashier.name,pa_name:r.pa.name,data:clean(r),summary:r.closed_at?calc(r):null,opened_at:r.opened_at,closed_at:r.closed_at||null};
+ const T=sb.from("gs_shift_reports");let res;
+ if(r._rev)res=await T.update({...row,rev:r._rev+1}).eq("id",r.id).eq("rev",r._rev).select("rev");
+ else res=await T.insert({id:r.id,...row,rev:1}).select("rev");
+ if(!res.error&&res.data?.length)r._rev=res.data[0].rev;
+ else{ // lost reply, another phone, or refused
+  if(res.error&&res.error.code!=="23505")throw res.error;
+  const q=await sb.from("gs_shift_reports").select("id, rev, data").eq("branch_id",r.branch_id).eq("shift_date",r.shift_date).eq("shift_code",r.shift).maybeSingle();
+  if(q.error)throw q.error;
+  if(q.data?.id===r.id&&q.data.data.savedAt===sent)r._rev=q.data.rev;
+  else{r._conflict=q.data||true;if(r===S.cur)render();return;}}
+ if(r.savedAt===sent)r._dirty=false;else again=true;}
+const photoPath=(r,id)=>`${r.branch_id}/${r.shift_date}/${r.id}/${id}.jpg`;
+const fromCloud=x=>({...x.data,_rev:x.rev,_dirty:false,_up:photoIds(x.data)});
+async function lastShift(b){const bid=b.id;
+ let best=S.hist.filter(r=>r.branch_code===b.code&&r.closed_at).sort((a,b)=>b.closed_at.localeCompare(a.closed_at))[0]||null;
+ if(user&&sb&&isUuid(bid))try{const {data}=await sb.from("gs_shift_reports").select("rev, data, closed_at").eq("branch_id",bid).eq("status","closed").order("closed_at",{ascending:false}).limit(1);const x=data?.[0]?.data;if(x&&(!best||x.closed_at>best.closed_at))best=x;}catch(e){}
+ return best;}
+const curves={};
+async function curve(code,p){ // cm to liters: live calibration first, then the CSV in the repo
+ const k=code+p;if(curves[k])return curves[k];
+ const br=S.branches.find(b=>b.code===code);
+ try{const t=await sb.from("fuel_tanks").select("id, dipstick_mode, fuel_products(name)").eq("branch_id",br.id);const tk=(t.data||[]).find(x=>x.fuel_products?.name===PROD[p]);
+  if(tk?.dipstick_mode==="direct_liter")return curves[k]=[];
+  if(tk){const q=await sb.from("fuel_tank_calibration").select("height_cm, liters").eq("tank_id",tk.id).order("height_cm");if(q.data?.length)return curves[k]=q.data.map(x=>[+x.height_cm,+x.liters]);}}catch(e){}
+ try{const q=await fetch("tank_calibration_import.csv");if(q.ok){const a=(await q.text()).split(/\r?\n/).map(l=>l.split(",")).filter(x=>x[0]===code&&x[1]===PROD[p]).map(x=>[+x[2],+x[3]]);if(a.length)return curves[k]=a;}}catch(e){}
+ return [];}
+function cmToL(a,cm){if(!a.length||cm<a[0][0]||cm>a[a.length-1][0])return null;for(let i=1;i<a.length;i++)if(cm<=a[i][0]){const [x,y]=a[i-1],[u,v]=a[i];return r2(y+(cm-x)/(u-x)*(v-y));}return a[0][1];}
+
+/* ===== Screens ===== */
+let view=S.cur?"shift":"home",draft={branch:S.lastBranch||S.branches[0].code,date:today(),shift:null,cashier:null,pa:null},form=null,hoseOpen=null,shown=null,cloudList=null,lastRead=null;
+function head(){
+ const r=view==="shift"?S.cur:null;
+ $("#hTitle").textContent=r?`${r.branch_code} ${r.shift} · ${niceDate(r.shift_date)}`:"GS Shift";
+ const dirty=all().some(x=>x._dirty);
+ $("#hSync").textContent=!storeOk?"Phone storage full":!user?(all().length?"Saved on phone. Sign in":"Sign in"):syncing?"Saving…":syncErr?"Not sent. Tap to retry":dirty?(navigator.onLine?"Waiting to send":"Offline, saved on phone"):"Saved online";
+ $("#hSteps").innerHTML=r?STEPS.map((s,i)=>`<i class="${i<=STEPS.indexOf(r.step)?"on":""}"></i>`).join(""):"";}
+function render(top){
+ const V={home:vHome,setup:vSetup,login:vLogin,past:vPast,one:vOne,shift:()=>form?vForm():({dip:()=>vDip("dipOpen"),meter:()=>vMeter("mOpen"),duty:vDuty,cmeter:()=>vMeter("mClose"),cdip:()=>vDip("dipClose"),cash:vCash,result:vResult})[S.cur.step]()};
+ const c=S.cur?._conflict&&view==="shift"?`<div class="card warn"><h2>Another copy of this shift is online</h2><p>It was opened or changed on another phone. Yours is still saved here but is not being sent.</p>${S.cur._conflict.data?`<button class="wide" data-a="takeCloud">Use the online copy</button>`:""}</div>`:"";
+ $("#app").innerHTML=c+V[view]();head();
+ document.querySelectorAll("img[data-p]").forEach(async i=>{const d=await photoGet(i.dataset.p);if(d)i.src=d;else if(user&&shown){const {data}=await sb.storage.from("shift-photos").createSignedUrl(photoPath(shown,i.dataset.p),300);if(data)i.src=data.signedUrl;}});
+ if(top)scrollTo(0,0);}
+const err=t=>{const e=$("#err");if(e){e.className="msg bad";e.textContent=t;e.scrollIntoView({block:"center"});}};
+const person=(k,label,v)=>`<label for="${k}">${label}</label><input id="${k}" data-who="${k}" autocomplete="off" placeholder="Type name or TM number" value="${v?esc(v.name+(v.tm?" · "+v.tm:"")):""}"><div class="sug" id="${k}_s"></div>`;
+
+function vHome(){
+ const st=S.setup[draft.branch];
+ return `${S.cur?`<div class="card ok"><h2>Shift still open</h2><p>${esc(S.cur.branch_code)} ${S.cur.shift}, ${niceDate(S.cur.shift_date)}, ${esc(S.cur.cashier.name)}</p><button class="main" data-a="resume">Continue this shift</button></div>`:`
+ <h1>Start shift</h1>
+ <div class="card"><div class="lab" style="margin-top:0">Shift</div><div class="seg big">${["AM","PM","GY"].map(x=>`<button data-a="shift" data-v="${x}" class="${draft.shift===x?"on":""}" aria-pressed="${draft.shift===x}">${x}</button>`).join("")}</div>
+ <div class="two"><div><label for="date">Date</label><input type="date" id="date" value="${draft.date}"></div>
+ <div><label for="branch">Station</label><select id="branch">${S.branches.map(b=>`<option value="${esc(b.code)}" ${b.code===draft.branch?"selected":""}>${esc(b.code)} ${esc(b.name||"")}</option>`).join("")}</select></div></div>
+ ${person("cashier","Cashier",draft.cashier)}${person("pa","Pump attendant (PA)",draft.pa)}
+ ${S.emp.length?"":`<p class="mute" style="margin-top:10px">The HR list is not loaded. You can still type a name.</p>`}
+ <div class="msg bad" id="err"></div></div>
+ ${st?"":`<div class="card warn">Check which hose is on Pump 1 and Pump 2 before the first shift. <button class="wide" data-a="setup" style="margin-top:8px">Set up pumps</button></div>`}
+ <button class="main" data-a="start">Next: dipstick</button>`}
+ <div class="foot">${st?`<button data-a="setup">Pump setup</button>`:""}<button data-a="past">Past shifts</button></div>`;}
+
+function vSetup(){
+ const h=form.hoses,b=S.branches.find(x=>x.code===draft.branch);
+ return `<h1>Pump setup, ${esc(b.code)}</h1><p class="mute">Follow the order on the pump, left to right. Switch off hoses you don't use.</p>
+ ${[1,2].map(n=>`<div class="card"><h2>Pump ${n}</h2>${h.map((x,i)=>x.pump!==n?"":`<div class="row" style="margin-bottom:8px"><input type="checkbox" data-hon="${i}" ${x.on?"checked":""} aria-label="Hose in use"><select data-hp="${i}" aria-label="Product">${ORDER.map(p=>`<option value="${p}" ${x.product===p?"selected":""}>${PROD[p]}</option>`).join("")}</select><button data-a="hdel" data-v="${i}">Remove</button></div>`).join("")||`<p class="mute">No hoses</p>`}<button class="wide" data-a="hadd" data-v="${n}">Add hose to Pump ${n}</button></div>`).join("")}
+ <div class="msg bad" id="err"></div><div class="foot"><button class="main" data-a="hsave">Save pump setup</button><button data-a="home">Cancel</button></div>`;}
+
+function vLogin(){return `<h1>${user?"Signed in":"Sign in to save online"}</h1>${user?`<p>${esc(user.email||"")}</p>${syncErr?`<div class="msg bad">${esc(syncErr)}</div>`:""}<div class="foot"><button class="main" data-a="back">Back</button><button data-a="logout">Sign out</button></div>`:`
+ <p class="mute">Use the same login as Sales On Shift. One time per phone. Work is already saved on this phone without it.</p>
+ <form class="card" id="lf"><label for="em" style="margin-top:0">Email</label><input id="em" type="email" autocomplete="username"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"><div class="msg bad" id="err"></div><button class="main" style="margin-top:14px">Sign in</button></form><button class="wide" data-a="back">Not now</button>`}`;}
+
+function vDip(key){
+ const r=S.cur,d=r[key],op=key==="dipOpen",L=r.last;
+ return `<h1>${op?"Opening dipstick":"Closing dipstick"}</h1><p class="mute">${op?"Beginning stock for each product, before the first sale.":"Measure each tank now, after the last sale."}</p>
+ ${prods(r).map(p=>`<div class="card"><h2>${pd(p)}${PROD[p]}</h2><div class="two"><div><label style="margin-top:0" for="cm${p}">Dipstick (cm)</label><input class="n" inputmode="decimal" id="cm${p}" data-dcm="${p}" data-k="${key}" value="${d[p]?.cm??""}"></div>
+ <div><label style="margin-top:0" for="l${p}">Liters</label><input class="n" inputmode="decimal" id="l${p}" data-dl="${p}" data-k="${key}" value="${val(d[p]?.l)}"></div></div>
+ <div class="mute" id="dn${p}" style="margin-top:6px">${op&&L?dipNote(p):""}</div></div>`).join("")}
+ <div class="msg bad" id="err"></div><div class="foot"><button class="main" data-a="dipNext">${op?"Next: pump meters":"Next: count the cash"}</button><button data-a="prev">Back</button></div>`;}
+function dipNote(p){const a=S.cur.last?.dip?.[p],b=S.cur.dipOpen[p]?.l;if(a==null)return"";const d=b==null?null:r2(b-a);return `Last closing: ${lit(a)}${d==null?"":d===0?" (same)":` (${sgn(d,lit)})`}`;}
+
+function vMeter(key){
+ const r=S.cur,op=key==="mOpen",M=r[key],hs=active(r);
+ return `<h1>${op?"Opening pump meters":"Closing pump meters"}</h1><p class="mute">Take one photo for each hose. The app reads the numbers. Check them, correct any mistake, then save.</p>
+ ${op?`<div class="card"><h2>Price per liter today</h2><div class="two" style="grid-template-columns:repeat(${prods(r).length},1fr)">${prods(r).map(p=>`<div><label style="margin-top:0" for="pr${p}">${PROD[p]}</label><input class="n" inputmode="decimal" id="pr${p}" data-price="${p}" value="${val(r.prices[p])}"></div>`).join("")}</div></div>`:""}
+ ${[1,2].map(n=>{const g=hs.filter(h=>h.pump===n);return g.length?`<h2 style="margin-top:18px">Pump ${n}</h2>`+g.map((h,i)=>hoseCard(h,i+1,M[h.id],op)).join(""):"";}).join("")}
+ <div class="msg bad" id="err"></div><div class="foot"><button class="main" data-a="meterNext">${op?"Start the shift":"Next: closing dipstick"}</button><button data-a="prev">${op?"Back":"Back to shift"}</button></div>`;}
+const hoseName=(h,r)=>`Pump ${h.pump}, hose ${active(r).filter(x=>x.pump===h.pump).indexOf(h)+1} ${PROD[h.product]}`;
+function hoseCard(h,i,m,op){
+ const r=S.cur;
+ if(hoseOpen?.id!==h.id)return `<div class="card"><div class="row"><h2 style="margin:0">${pd(h.product)}Hose ${i} ${PROD[h.product]}</h2><button data-a="hose" data-v="${h.id}">${m?"Edit":"Enter"}</button></div>${m?`<div class="two" style="margin-top:8px"><div><div class="mute">Liters</div><b>${f2(m.l)}</b></div><div><div class="mute">Sales (₱)</div><b>${f2(m.s)}</b></div></div>${m.warn?`<div class="msg warn">${esc(m.warn)}</div>`:""}`:""}</div>`;
+ const o=hoseOpen,base=op?r.last?.m?.[h.id]:r.mOpen[h.id];
+ return `<div class="card" style="border:2px solid var(--main)"><h2>${pd(h.product)}Hose ${i} ${PROD[h.product]}</h2>
+ ${base?`<p class="mute">${op?"Last closing":"Opening"}: ${f2(base.l)} liters, ₱${f2(base.s)}</p>`:""}
+ ${o.photo?`<img class="shot" data-a="zoom" data-p="${o.photo}" alt="Photo of the pump meter">`:""}
+ <div class="file">${o.photo?"Change photo":"Take photo of this meter"}<input type="file" accept="image/*" data-photo="hose" aria-label="Meter photo"></div>
+ <div id="rd">${readMsg(o)}</div>
+ <label for="ml">Liters on the meter</label><input class="n" inputmode="decimal" id="ml" data-hf="l" value="${esc(o.l)}">
+ <label for="ms">Sales (₱) on the meter</label><input class="n" inputmode="decimal" id="ms" data-hf="s" value="${esc(o.s)}">
+ <div class="msg bad" id="herr"></div>${o.warn?`<div class="msg warn">${esc(o.warn)}</div><button class="wide" data-a="hoseSure" style="margin-top:10px">I checked again. The numbers are right</button>`:""}
+ <div class="two" style="margin-top:12px"><button data-a="hoseX">Cancel</button><button class="main" style="min-height:48px" data-a="hoseSave">Correct, save</button></div></div>`;}
+
+function moveLine(m,r,ro){
+ const f=m.kind.startsWith("fuel"),inn=m.kind==="fuel_in"||m.kind==="cash_in";
+ const bits=[m.who?.name,m.station,m.purpose,m.ref&&"Ref "+m.ref,m.kind==="fuel_out"&&(m.via==="pump"?"through pump":"straight from tank"),m.note].filter(Boolean);
+ return `<div class="item ${m.void?"void":""}"><div><b>${esc(m.cat)}</b>${f?` · ${PROD[m.product]}`:""}<div class="mute">${time(m.at)} ${esc(bits.join(" · "))}${m.void?` (cancelled: ${esc(m.voidWhy)})`:""}</div>${m.photo?`<img class="shot" style="max-height:90px;width:auto" data-a="zoom" data-p="${m.photo}" alt="Attached photo">`:""}</div>
+ <div class="amt">${inn?"+":"−"}${f?lit(m.liters):peso(m.amount)}${ro||m.void?"":`<br><button class="link" data-a="void" data-v="${m.id}">Cancel</button>`}</div></div>`;}
+function vDuty(){
+ const r=S.cur;
+ return `<h1>On shift</h1><p class="mute">${esc(r.cashier.name)} · PA ${esc(r.pa.name)}. Record anything that comes in or goes out right away.</p>
+ <div class="act">${Object.entries(KINDS).map(([k,v])=>`<button data-a="form" data-v="${k}">${v.t}</button>`).join("")}</div>
+ <div class="card"><h2>Recorded this shift</h2>${r.moves.length?[...r.moves].reverse().map(m=>moveLine(m,r)).join(""):`<p class="mute" style="margin:0">Nothing yet.</p>`}</div>
+ <div class="foot"><button class="main" data-a="close">Close the shift</button><button data-a="prev">Check opening numbers</button></div>`;}
+
+function vForm(){
+ const f=form,r=S.cur,K=KINDS[f.kind];
+ if(f.voiding)return `<h1>Cancel this entry</h1><p>It stays on the record, crossed out, and is no longer counted.</p><div class="card"><label for="fw" style="margin-top:0">Reason</label><input id="fw" data-f="why" value="${esc(f.why||"")}"><div class="msg bad" id="err"></div></div><div class="foot"><button class="main" data-a="voidOk">Cancel the entry</button><button data-a="formX">Keep it</button></div>`;
+ const fuel=f.kind.startsWith("fuel"),other=/other station/.test(f.cat||""),test=/^Pump test/.test(f.cat||""),credit=f.cat==="Sold on credit",forced=test||credit;
+ return `<h1>${K.t}</h1><div class="card">
+ ${K.cats.length>1?`<div class="lab" style="margin-top:0">What is it for?</div><div class="cats">${K.cats.map(c=>`<button data-a="fset" data-k="cat" data-v="${esc(c)}" class="${f.cat===c?"on":""}">${esc(c)}</button>`).join("")}</div>`:""}
+ ${fuel?`<div class="lab">Fuel</div><div class="seg">${prods(r).map(p=>`<button data-a="fset" data-k="product" data-v="${p}" class="${f.product===p?"on":""}">${PROD[p]}</button>`).join("")}</div>
+ <label for="fl">Liters</label><input class="n" id="fl" inputmode="decimal" data-f="liters" value="${esc(f.liters||"")}">`:`<label for="fa">Amount (₱)</label><input class="n" id="fa" inputmode="decimal" data-f="amount" value="${esc(f.amount||"")}">`}
+ ${f.kind==="fuel_out"&&!forced?`<div class="lab">Taken from</div><div class="seg"><button data-a="fset" data-k="via" data-v="pump" class="${f.via==="pump"?"on":""}">Pump hose</button><button data-a="fset" data-k="via" data-v="tank" class="${f.via==="tank"?"on":""}">Straight from tank</button></div><p class="mute" style="margin:6px 0 0">Pump hose means the meter moved.</p>`:""}
+ ${other?`<label for="fs">Station</label><select id="fs" data-f="station"><option value="">Choose</option>${S.branches.filter(b=>b.code!==r.branch_code).map(b=>`<option ${f.station===b.code?"selected":""}>${esc(b.code)}</option>`).join("")}<option ${f.station==="Other"?"selected":""}>Other</option></select>`:""}
+ ${f.kind!=="gcash"?person("fwho",f.kind==="fuel_out"?(credit?"Customer":"Who took it"):f.kind==="fuel_in"?"Who received it":f.kind==="cash_out"?"Who received the money":"From whom",f.who):""}
+ ${f.kind==="fuel_out"&&!forced&&!other?`<div class="lab">Used for</div><div class="cats">${PURPOSES.map(c=>`<button data-a="fset" data-k="purpose" data-v="${c}" class="${f.purpose===c?"on":""}">${c}</button>`).join("")}</div>`:""}
+ ${f.kind==="gcash"||f.kind==="fuel_in"?`<label for="fr">${f.kind==="gcash"?"GCash reference number":"Delivery receipt or invoice number"}</label><input id="fr" data-f="ref" value="${esc(f.ref||"")}">`:""}
+ <label for="fn">Remarks</label><textarea id="fn" rows="2" data-f="note">${esc(f.note||"")}</textarea>
+ ${f.photo?`<img class="shot" data-a="zoom" data-p="${f.photo}" alt="Attached photo">`:""}<div class="file">${f.photo?"Change photo":"Add photo (optional)"}<input type="file" accept="image/*" data-photo="form" aria-label="Photo"></div>
+ <div class="msg bad" id="err"></div></div><div class="foot"><button class="main" data-a="formSave">Save</button><button data-a="formX">Cancel</button></div>`;}
+
+function vCash(){
+ const r=S.cur;
+ return `<h1>Count the cash</h1><p class="mute">Count what is in the drawer. Type how many pieces of each. GCash is not included here.</p><div class="card">${DENOMS.map(d=>`<div class="den"><b>${d<1?"25¢":d.toLocaleString()}</b><input class="n" inputmode="numeric" data-den="${d}" aria-label="Pieces of ${d}" value="${r.denom[d]??""}"><span data-dt="${d}">${f2(d*(r.denom[d]||0))}</span></div>`).join("")}<div class="row" style="border-top:2px solid var(--ink);padding-top:10px"><b>Total cash</b><span class="big" id="ctot">${peso(countCash(r))}</span></div></div>
+ <div class="msg bad" id="err"></div><div class="foot"><button class="main" data-a="cashNext">See the result</button><button data-a="prev">Back</button></div>`;}
+
+function resultHtml(r){
+ const c=calc(r),d=c.cashDiff,ps=prods(r),L=(a,b)=>b?`<tr><td>${a}</td><td>${sgn(b,peso)}</td></tr>`:"";
+ return `<div class="card ${d===0?"ok":d<0?"bad":"warn"}"><div>${d===0?"Cash is exact":d<0?"Cash is short":"Cash is over"}</div><div class="big">${peso(Math.abs(d))}</div></div>
+ <div class="card"><h2>Cash</h2><table><tr><td>Pump sales (${lit(c.liters)})</td><td>${peso(c.sales)}</td></tr>${L("Money in",c.cashIn)}${L("Money out",-c.cashOut)}${L("GCash",-c.gcash)}${L("Fuel through pump, not paid in cash",-c.noCash)}
+ <tr class="t"><td>Supposed cash</td><td>${peso(c.expCash)}</td></tr><tr><td>Actual cash counted</td><td>${peso(c.count)}</td></tr><tr class="t"><td>Difference</td><td>${sgn(d,peso)}</td></tr></table></div>
+ <div class="card"><h2>Fuel stock (liters)</h2><div class="tw"><table><tr><th></th>${ps.map(p=>`<th>${PROD[p]}</th>`).join("")}</tr>
+ ${[["Opening","open",1],["Came in","in",1],["Sold on meter","sold",-1],["Out from tank","out",-1]].map(([t,k,s])=>`<tr><td>${t}</td>${ps.map(p=>`<td>${s<0&&c.stock[p][k]?"−":""}${f2(c.stock[p][k])}</td>`).join("")}</tr>`).join("")}
+ <tr class="t"><td>Supposed</td>${ps.map(p=>`<td>${f2(c.stock[p].exp)}</td>`).join("")}</tr><tr><td>Actual dipstick</td>${ps.map(p=>`<td>${val(c.stock[p].act)}</td>`).join("")}</tr>
+ <tr class="t"><td>Difference</td>${ps.map(p=>{const x=c.stock[p].diff;return `<td style="color:var(--${x!=null&&Math.abs(x)>DIP_OK?"bad":"ok"})">${x==null?"":(x>0?"+":x<0?"−":"")+f2(Math.abs(x))}</td>`;}).join("")}</tr></table></div></div>
+ <div class="card"><h2>Sales by hose</h2><table><tr><th></th><th>Liters</th><th>Sales</th></tr>${c.hoses.map(h=>`<tr><td>${pd(h.product)}P${h.pump} ${PROD[h.product]}</td><td>${f2(h.L)}</td><td>${f2(h.P)}</td></tr>`).join("")}<tr class="t"><td>Total</td><td>${f2(c.liters)}</td><td>${f2(c.sales)}</td></tr></table></div>`;}
+function vResult(){const r=S.cur;return `<h1>Supposed vs actual</h1>${resultHtml(r)}
+ <div class="card"><label for="cnote" style="margin-top:0">Closing remarks (who covers a short, reason)</label><textarea id="cnote" rows="2">${esc(r.note||"")}</textarea><div class="msg bad" id="err"></div></div>
+ <div class="foot"><button class="main" data-a="finish">Close and lock this shift</button><button data-a="prev">Recount</button></div>`;}
+function vOne(){const r=shown;return `<h1>${esc(r.branch_code)} ${r.shift}, ${niceDate(r.shift_date)}</h1><p class="mute">${esc(r.cashier.name)} · PA ${esc(r.pa.name)} · closed ${time(r.closed_at)}${(r.counts||[]).length>1?` · counted ${r.counts.length} times (${r.counts.map(x=>peso(x.t)).join(", ")})`:""}</p>${resultHtml(r)}
+ ${r.note?`<div class="card"><h2>Remarks</h2>${esc(r.note)}</div>`:""}${r.moves.length?`<div class="card"><h2>In and out</h2>${r.moves.map(m=>moveLine(m,r,true)).join("")}</div>`:""}
+ <details class="card"><summary><b>Meter readings and photos</b></summary>${active(r).map(h=>`<h2 style="margin-top:14px">${hoseName(h,r)}</h2>${[["Opening",r.mOpen[h.id]],["Closing",r.mClose[h.id]]].map(([t,m])=>`<p style="margin:8px 0 0">${t}: ${f2(m.l)} L, ₱${f2(m.s)}<br><span class="mute">${aiNote(m)}</span></p>${m.warn?`<div class="msg warn">${esc(m.warn)}</div>`:""}<img class="shot" data-a="zoom" data-p="${m.photo}" alt="${t} meter photo">`).join("")}`).join("")}</details>
+ <div class="foot"><button class="main" data-a="copy">Copy report as text</button><button data-a="past">Past shifts</button><button data-a="home">Home</button></div><div class="msg ok" id="note"></div>`;}
+function vPast(){const m={};for(const r of [...(cloudList||[]),...S.hist])m[r.id]=r;const a=Object.values(m).filter(r=>r.closed_at).sort((x,y)=>y.closed_at.localeCompare(x.closed_at));
+ return `<h1>Past shifts</h1><div class="card">${a.map(r=>{const c=calc(r);return `<div class="item"><div><b>${esc(r.branch_code)} ${r.shift}</b> ${niceDate(r.shift_date)}<div class="mute">${esc(r.cashier.name)} · ${peso(c.sales)} · ${c.cashDiff===0?"exact":(c.cashDiff<0?"short ":"over ")+peso(Math.abs(c.cashDiff))}</div></div><button data-a="one" data-v="${r.id}">Open</button></div>`;}).join("")||`<p class="mute" style="margin:0">No closed shifts yet.</p>`}</div><button class="wide" data-a="home">Home</button>`;}
+function reportText(r){const c=calc(r);return [`${r.branch_code} ${r.shift} ${niceDate(r.shift_date)}`,`Cashier: ${r.cashier.name} | PA: ${r.pa.name}`,"",...c.hoses.map(h=>`P${h.pump} ${PROD[h.product]}: ${f2(h.L)} L = ${peso(h.P)}`),`PUMP SALES: ${peso(c.sales)} (${lit(c.liters)})`,"",...live(r).map(m=>`${KINDS[m.kind].t} - ${m.cat}${m.product?" "+PROD[m.product]:""}: ${m.liters?lit(m.liters):peso(m.amount)}${[m.who?.name,m.station,m.purpose,m.ref,m.note].filter(Boolean).map(x=>" | "+x).join("")}`),"",`Supposed cash: ${peso(c.expCash)}`,`Actual cash: ${peso(c.count)}`,`${c.cashDiff<0?"SHORT":"OVER"}: ${peso(Math.abs(c.cashDiff))}`,"",...prods(r).map(p=>`${PROD[p]} stock: supposed ${f2(c.stock[p].exp)}, actual ${f2(c.stock[p].act)}, diff ${c.stock[p].diff>0?"+":""}${c.stock[p].diff}`),r.note?"\nRemarks: "+r.note:""].join("\n");}
+
+/* ===== The app reads the meter photo (Supabase function: read-meter) ===== */
+function readMsg(o){const m={busy:["warn","Reading the photo…"],ok:["ok","The app filled in the numbers. Check every digit against the photo."],
+  unsure:["warn","The app is not sure. Check every digit against the photo."],part:["warn","The app could not read everything. Type what is missing, or take a clearer photo."],
+  none:["bad","This does not look like a pump meter. Take the photo again, or type the numbers."],login:["warn","Sign in to let the app read photos. For now, type the numbers."],
+  off:["warn","No signal. Type the numbers from the photo."],fail:["warn","The app could not read this photo now. Type the numbers."]}[o.read];
+ return m?`<div class="msg ${m[0]}" role="status">${m[1]}${o.readNote?`<br>${esc(o.readNote)}`:""}</div>${o.read==="fail"||o.read==="off"?`<button class="link" data-a="reread">Try reading again</button>`:""}`:"";}
+function showRead(o){if(hoseOpen!==o||!$("#rd"))return;$("#rd").innerHTML=readMsg(o);for(const [k,id] of [["l","#ml"],["s","#ms"]])if(!o.typed[k])$(id).value=o[k];}
+async function readMeter(o,dataUrl){
+ const photo=o.photo,set=(r,n="")=>{if(o.photo!==photo)return false;o.read=r;o.readNote=n;showRead(o);return true;};
+ if(!navigator.onLine)return set("off");if(!sb||!user)return set("login");
+ set("busy");
+ try{
+  const bid=S.cur.branch_id;
+  const res=await Promise.race([sb.functions.invoke("read-meter",{body:{branch_id:bid,image:dataUrl.split(",")[1]}}),new Promise((_,j)=>setTimeout(()=>j(Error("")),45000))]);
+  if(res.error){let n="";try{n=(await res.error.context.json()).error||"";}catch(e){}return set("fail",n);}
+  const d=res.data;if(o.photo!==photo)return;                    // a newer photo was taken meanwhile
+  o.ai={l:d.liters,s:d.sales};
+  if(d.liters!=null&&!o.typed.l)o.l=f2(d.liters);if(d.sales!=null&&!o.typed.s)o.s=f2(d.sales); // never overwrite what the cashier typed
+  set(!d.is_meter?"none":d.liters==null||d.sales==null?"part":d.unsure?"unsure":"ok",d.note);
+ }catch(e){set("fail");}}
+const aiNote=m=>{if(!m.ai)return "Typed by the cashier";const c=[m.ai.l!==m.l&&`liters: app read ${m.ai.l==null?"nothing":f2(m.ai.l)}`,m.ai.s!==m.s&&`sales: app read ${m.ai.s==null?"nothing":f2(m.ai.s)}`].filter(Boolean);return c.length?"Corrected by the cashier, "+c.join(", "):"Read by the app, checked by the cashier";};
+
+/* ===== Checks for one hose reading ===== */
+function hoseCheck(){
+ const r=S.cur,o=hoseOpen,h=r.hoses.find(x=>x.id===o.id),op=r.step==="meter",l=num(o.l),s=num(o.s);
+ if(!o.photo)return{e:"Take the photo of this meter first."};
+ if(l==null)return{e:"Type the liters shown on the meter."};if(s==null)return{e:"Type the sales shown on the meter."};
+ const w=[];
+ if(op){const b=r.last?.m?.[h.id];if(b&&(b.l!==l||b.s!==s))w.push(`Not the same as the last closing (${sgn(r2(l-b.l),lit)}, ${sgn(r2(s-b.s),peso)}).`);
+  const c=r.mClose[h.id];if(c&&(c.l<l||c.s<s))return{e:"This is higher than the closing reading already saved."};}
+ else{const a=r.mOpen[h.id];if(l<a.l)return{e:`Liters cannot be lower than the opening (${f2(a.l)}).`};if(s<a.s)return{e:`Sales cannot be lower than the opening (₱${f2(a.s)}).`};
+  const dl=r2(l-a.l),ds=r2(s-a.s),e=r2(dl*r.prices[h.product]);
+  if(Math.abs(ds-e)>Math.max(25,e*.005))w.push(`${lit(dl)} at ₱${f2(r.prices[h.product])} should be about ${peso(e)}, but the sales moved ${peso(ds)}. One number may be wrong.`);
+  if(ds>HOSE_LIMIT)w.push(`${peso(ds)} from one hose is very high. Check for a wrong digit.`);}
+ return{l,s,w:w.join(" ")};}
+function hoseCommit(l,s,w){const r=S.cur,M=r[r.step==="meter"?"mOpen":"mClose"],old=M[hoseOpen.id];
+ M[hoseOpen.id]={l,s,photo:hoseOpen.photo,ai:hoseOpen.ai||undefined,at:new Date().toISOString(),warn:w||undefined,was:old&&(old.l!==l||old.s!==s)?[...(old.was||[]),{l:old.l,s:old.s,at:old.at}]:old?.was};
+ const next=active(r).find(h=>!M[h.id]);hoseOpen=next?newHose(next.id,M):null;touch();render();}
+const newHose=(id,M)=>({id,l:M[id]?val(M[id].l):"",s:M[id]?val(M[id].s):"",photo:M[id]?.photo||null,ai:M[id]?.ai||null,typed:{},read:"",warn:""});
+function go(step){S.cur.step=step;form=null;hoseOpen=null;if(step==="meter"||step==="cmeter"){const M=S.cur[step==="meter"?"mOpen":"mClose"],n=active(S.cur).find(h=>!M[h.id]);if(n)hoseOpen=newHose(n.id,M);}touch();render(true);}
+
+/* ===== Buttons ===== */
+let busy=false;
+const A={
+ sync(){if(user&&!syncErr){sync();return;}lastRead=view;view="login";render(true);if(user)sync();},
+ back(){view=S.cur?"shift":"home";render(true);},home(){view="home";shown=null;form=null;render(true);},resume(){view="shift";render(true);},
+ async logout(){await sb.auth.signOut();user=null;roles=[];A.back();},
+ shift(v){draft.shift=v;render();},
+ setup(){view="setup";form={hoses:structuredClone(S.setup[draft.branch]?.hoses||defaultHoses(draft.branch))};render(true);},
+ hadd(v){form.hoses.push({id:"h"+(Math.max(0,...form.hoses.map(h=>+h.id.slice(1)))+1),pump:+v,product:"U",on:true});render();},hdel(v){form.hoses.splice(+v,1);render();},
+ hsave(){if(!form.hoses.some(h=>h.on))return err("Switch on at least one hose.");S.setup[draft.branch]={hoses:form.hoses,dirty:true};store();sync();A.home();},
+ async start(){
+  const d=draft,b=S.branches.find(x=>x.code===d.branch),st=S.setup[d.branch];
+  if(!d.shift)return err("Choose AM, PM or GY.");if(!d.date)return err("Choose the date.");if(!d.cashier)return err("Choose the cashier from the list.");if(!d.pa)return err("Choose the pump attendant from the list.");
+  if(!st)return A.setup();
+  if(S.hist.some(r=>r.branch_code===b.code&&r.shift_date===d.date&&r.shift===d.shift))return err("This shift is already closed. Check the date and shift.");
+  if(user&&isUuid(b.id))try{const {data}=await sb.from("gs_shift_reports").select("rev, status, data").eq("branch_id",b.id).eq("shift_date",d.date).eq("shift_code",d.shift).maybeSingle();
+   if(data?.status==="closed")return err("This shift is already closed. Check the date and shift.");
+   if(data){S.cur=fromCloud(data);store();view="shift";return render(true);}}catch(e){}
+  const p=await lastShift(b);
+  S.cur={id:uid(),branch_id:b.id,branch_code:b.code,shift_date:d.date,shift:d.shift,cashier:d.cashier,pa:d.pa,hoses:structuredClone(st.hoses),prices:{...(p?.prices||{})},dipOpen:{},dipClose:{},mOpen:{},mClose:{},moves:[],denom:{},counts:[],note:"",opened_at:new Date().toISOString(),closed_at:null,
+   last:p?{dip:Object.fromEntries(Object.entries(p.dipClose).map(([k,v])=>[k,v.l])),m:Object.fromEntries(Object.entries(p.mClose).map(([k,v])=>[k,{l:v.l,s:v.s}]))}:null};
+  S.lastBranch=b.code;view="shift";draft={branch:b.code,date:today(),shift:null,cashier:null,pa:null};go("dip");},
+ prev(){const r=S.cur,s=r.step;if(s==="dip"){view="home";return render(true);}if(s==="result"||s==="cash"||s==="cdip"||s==="cmeter"||s==="duty"||s==="meter")go(STEPS[STEPS.indexOf(s)-1]);},
+ dipNext(){const r=S.cur,op=r.step==="dip",d=r[op?"dipOpen":"dipClose"];for(const p of prods(r))if(d[p]?.l==null)return err(`Enter the ${PROD[p]} liters.`);go(op?"meter":"cash");},
+ hose(v){const M=S.cur[S.cur.step==="meter"?"mOpen":"mClose"];hoseOpen=newHose(v,M);render();},hoseX(){hoseOpen=null;render();},
+async reread(){const o=hoseOpen,d=await photoGet(o.photo);if(d)readMeter(o,d);},
+ hoseSave(){const c=hoseCheck();if(c.e){$("#herr").textContent=c.e;return;}if(c.w){hoseOpen.warn=c.w;return render();}hoseCommit(c.l,c.s);},
+ hoseSure(){const c=hoseCheck();if(c.e){$("#herr").textContent=c.e;return;}hoseCommit(c.l,c.s,c.w);},
+ meterNext(){const r=S.cur,op=r.step==="meter",M=r[op?"mOpen":"mClose"];
+  if(op)for(const p of prods(r))if(!r.prices[p])return err(`Enter today's ${PROD[p]} price.`);
+  const n=active(r).find(h=>!M[h.id]);if(n)return err(`${hoseName(n,r)} is not saved yet.`);
+  if(op)for(const m of r.moves)if(m.kind==="fuel_out")m.amount=r2(m.liters*r.prices[m.product]);
+  if(!op&&active(r).some(h=>M[h.id].l<r.mOpen[h.id].l||M[h.id].s<r.mOpen[h.id].s))return err("A closing reading is lower than its opening. Check it again.");
+  go(op?"duty":"cdip");},
+ close(){go("cmeter");},
+ form(v){form={kind:v,cat:KINDS[v].cats.length===1?KINDS[v].cats[0]:null,via:v==="fuel_out"?"pump":undefined};render(true);},formX(){form=null;render(true);},
+ fset(v,el){form[el.dataset.k]=v;if(el.dataset.k==="cat"){form.station="";if(/^Pump test|^Sold on credit/.test(v))form.via="pump";if(v==="Lent to other station")form.via="tank";}render();},
+ formSave(){
+  const f=form,r=S.cur,fuel=f.kind.startsWith("fuel"),q=num(fuel?f.liters:f.amount);
+  if(!f.cat)return err("Choose what it is for.");if(fuel&&!f.product)return err("Choose the fuel.");if(!q)return err(fuel?"Enter the liters.":"Enter the amount.");
+  if(/other station/.test(f.cat)&&!f.station)return err("Choose the station.");
+  if(f.kind==="gcash"&&!f.ref?.trim())return err("Enter the GCash reference number.");
+  if(f.kind==="gcash"&&live(r).some(m=>m.kind==="gcash"&&m.ref===f.ref.trim()))return err("This GCash reference is already recorded.");
+  if(f.kind!=="gcash"&&!f.who&&!["Change fund","Bank deposit"].includes(f.cat))return err("Choose or type the person's name, then tap it in the list.");
+  if(f.kind==="fuel_out"&&!/^Pump test|^Sold|^Lent/.test(f.cat)&&!f.purpose)return err("Choose what it is used for.");
+  r.moves.push({id:uid(),kind:f.kind,cat:f.cat,product:fuel?f.product:undefined,liters:fuel?r2(q):undefined,amount:fuel?(f.kind==="fuel_out"?r2(q*r.prices[f.product]):undefined):r2(q),via:f.via,station:f.station||undefined,who:f.who,purpose:/^Pump test|^Sold|^Lent/.test(f.cat)?undefined:f.purpose,ref:f.ref?.trim()||undefined,note:f.note?.trim()||undefined,photo:f.photo,at:new Date().toISOString()});
+  form=null;touch();render(true);},
+ void(v){form={voiding:v};render(true);},
+ voidOk(){if(!form.why?.trim())return err("Write the reason.");const m=S.cur.moves.find(x=>x.id===form.voiding);Object.assign(m,{void:true,voidWhy:form.why.trim(),voidAt:new Date().toISOString()});form=null;touch();render(true);},
+ cashNext(){const r=S.cur;if(!Object.values(r.denom).some(x=>x!==""&&x!=null))return err("Enter the count. Type 0 if there is no cash.");const t=countCash(r);if(r.counts.at(-1)?.t!==t)r.counts.push({t,at:new Date().toISOString()});go("result");},
+ finish(){const r=S.cur;r.note=$("#cnote").value.trim();if(calc(r).cashDiff!==0&&!r.note)return err("The cash is not exact. Write a remark first.");r.step="done";r.closed_at=new Date().toISOString();touch();S.hist.unshift(r);S.cur=null;
+  const keep=S.hist.filter(x=>x._dirty),rest=S.hist.filter(x=>!x._dirty).slice(0,12);S.hist=S.hist.filter(x=>keep.includes(x)||rest.includes(x));store();shown=r;view="one";render(true);},
+ async past(){view="past";cloudList=null;render(true);if(user)try{const {data}=await sb.from("gs_shift_reports").select("rev, data").eq("status","closed").order("closed_at",{ascending:false}).limit(40);cloudList=(data||[]).map(fromCloud);if(view==="past")render();}catch(e){}},
+ one(v){shown=S.hist.find(r=>r.id===v)||cloudList.find(r=>r.id===v);view="one";render(true);},
+ async copy(){const t=reportText(shown);try{await navigator.clipboard.writeText(t);}catch(e){const a=document.createElement("textarea");a.value=t;document.body.append(a);a.select();document.execCommand("copy");a.remove();}$("#note").textContent="Copied. Paste it in the Telegram group.";},
+ takeCloud(){const x=S.cur._conflict,c=fromCloud(x);S.cur=null;if(c.closed_at){S.hist=[c,...S.hist.filter(r=>r.id!==c.id)];shown=c;view="one";}else S.cur=c;store();render(true);},
+ zoom(v,el){el.classList.toggle("zoom");}
+};
+document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]");if(b){if(busy)return;busy=true;try{await A[b.dataset.a](b.dataset.v,b);}finally{busy=false;}return;}
+ const s=e.target.closest("[data-pick]");if(s){const k=s.dataset.k,x=JSON.parse(s.dataset.pick);if(k==="fwho")form.who=x;else draft[k]=x;$("#"+k).value=x.name+(x.tm?" · "+x.tm:"");$("#"+k+"_s").innerHTML="";}});
+document.addEventListener("submit",async e=>{e.preventDefault();if(!sb)return err("No connection. Try again when online.");const b=e.target.querySelector("button");b.disabled=true;try{await login($("#em").value.trim(),$("#pw").value);A.back();sync();}catch(x){err("Sign in failed: "+x.message);b.disabled=false;}});
+document.addEventListener("focusin",e=>{if(e.target.dataset.who)suggest(e.target);});
+function suggest(t){const q=t.value.split(" · ")[0].trim().toLowerCase(),k=t.dataset.who;
+ const a=S.emp.filter(x=>!q||(x.full_name||"").toLowerCase().includes(q)||String(x.tm_number||"").toLowerCase().includes(q)).slice(0,6).map(x=>({id:x.id,name:x.full_name,tm:x.tm_number}));
+ const raw=t.value.trim();if(raw.length>1&&!raw.includes(" · ")&&!a.some(x=>x.name.toLowerCase()===q))a.push({id:null,name:raw,tm:null});
+ $("#"+k+"_s").innerHTML=a.map(x=>`<button type="button" data-k="${k}" data-pick="${esc(JSON.stringify(x))}">${x.id?`${esc(x.name)} <span class="mute">${esc(x.tm||"")}</span>`:`Use “${esc(x.name)}” (not in HR list)`}</button>`).join("");}
+document.addEventListener("input",async e=>{const t=e.target,d=t.dataset,r=S.cur;
+ const er=$("#err");if(er)er.textContent="";
+ if(d.who){if(d.who==="fwho")form.who=null;else draft[d.who]=null;return suggest(t);}
+ if(t.id==="date")draft.date=t.value;
+ if(t.id==="branch"){draft.branch=t.value;S.lastBranch=t.value;store();render();}
+ if(d.hon)form.hoses[d.hon].on=t.checked;if(d.hp)form.hoses[d.hp].product=t.value;
+ if(d.f)form[d.f]=t.value;
+ if(d.hf){hoseOpen[d.hf]=t.value;hoseOpen.typed[d.hf]=true;}
+ if(d.price){r.prices[d.price]=num(t.value);touch();}
+ if(t.id==="cnote"){r.note=t.value;touch();}
+ if(d.den){const v=t.value.replace(/\D/g,"");if(v!==t.value)t.value=v;r.denom[d.den]=v===""?"":+v;$(`[data-dt="${d.den}"]`).textContent=f2(+d.den*(+v||0));$("#ctot").textContent=peso(countCash(r));touch();}
+ if(d.dl||d.dcm){const p=d.dl||d.dcm,o=r[d.k][p]=r[d.k][p]||{};
+  if(d.dl)o.l=num(t.value);else{o.cm=num(t.value);const typed=t.value,L=o.cm==null?null:cmToL(await curve(r.branch_code,p),o.cm);if(t.value!==typed)return;if(L!=null){o.l=L;const f=$("#l"+p);if(f)f.value=f2(L);}}
+  const n=$("#dn"+p);if(n&&d.k==="dipOpen")n.textContent=dipNote(p);touch();}
+});
+document.addEventListener("focusout",e=>{const t=e.target,d=t.dataset;if(d&&(d.dl||d.price||d.hf==="l"||d.hf==="s"||d.f==="liters"||d.f==="amount")){const n=num(t.value);if(n!=null){setTimeout(()=>{if(document.activeElement!==t)t.value=f2(n);},0);if(d.hf)hoseOpen&&(hoseOpen[d.hf]=f2(n));if(d.f)form&&(form[d.f]=f2(n));}}});
+document.addEventListener("change",async e=>{const k=e.target.dataset?.photo;if(!k||!e.target.files[0])return;const target=k==="hose"?hoseOpen:form,file=e.target.files[0];
+ try{const d=await shrink(file),id=uid();await photoPut(id,d);target.photo=id;if(k==="hose"){target.warn="";target.ai=null;target.typed={};target.l=target.s="";}render();if(k==="hose")readMeter(target,await shrink(file,1600,.85));}catch(x){const m=$("#herr")||$("#err");if(m)m.textContent=x.message;}});
+addEventListener("online",sync);addEventListener("offline",head);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(view==="home"&&!S.cur&&!draft.shift){draft.date=today();render();}sync();}});
+boot();
+</script>
+</body>
+</html>
