@@ -247,12 +247,17 @@ const fromCloud=x=>({...x.data,_rev:x.rev,_dirty:false,_up:photoIds(x.data)});
 async function lastShift(b,d){ // the closed shift just before the one being started
  return newest((await recorded(b)).filter(r=>r.closed_at&&rank(r)<rank({shift_date:d.date,shift:d.shift})));}
 const curves={};
+/* GS1 Premium and Unleaded: no chart is stored, so it is computed from the tank shape (lying cylinder, 150 cm across, 425 cm long).
+   Matches the Dec 24, 2026 sheet to the liter: 61=2868, 67=3246, 76=3819, 79=4010. A stored chart always comes first. */
+const TANK={GS1P:[150,425],GS1U:[150,425]};
+const tankChart=([d,len])=>Array.from({length:d+1},(_,h)=>{const r=d/2;return[h,Math.round(len*(r*r*Math.acos((r-h)/r)-(r-h)*Math.sqrt(2*r*h-h*h))/1000)];});
 async function curve(code,p){ // cm to liters: live calibration first, then the CSV in the repo
  const k=code+p;if(curves[k])return curves[k];
  const br=S.branches.find(b=>b.code===code);
  try{const t=await sb.from("fuel_tanks").select("id, dipstick_mode, fuel_products(name)").eq("branch_id",br.id);const tk=(t.data||[]).find(x=>x.fuel_products?.name===PROD[p]);
-  if(tk?.dipstick_mode==="direct_liter")return curves[k]=[];
+  if(tk?.dipstick_mode==="direct_liter")return curves[k]=TANK[k]?tankChart(TANK[k]):[];
   if(tk){const q=await sb.from("fuel_tank_calibration").select("height_cm, liters").eq("tank_id",tk.id).order("height_cm");if(q.data?.length)return curves[k]=q.data.map(x=>[+x.height_cm,+x.liters]);}}catch(e){}
+ if(TANK[k])return tankChart(TANK[k]);
  try{const q=await fetch("tank_calibration_import.csv");if(q.ok){const a=(await q.text()).split(/\r?\n/).map(l=>l.split(",")).filter(x=>x[0]===code&&x[1]===PROD[p]).map(x=>[+x[2],+x[3]]);if(a.length)return curves[k]=a;}}catch(e){}
  return [];}
 function cmToL(a,cm){if(!a.length||cm<a[0][0]||cm>a[a.length-1][0])return null;for(let i=1;i<a.length;i++)if(cm<=a[i][0]){const [x,y]=a[i-1],[u,v]=a[i];return r2(y+(cm-x)/(u-x)*(v-y));}return a[0][1];}
@@ -301,7 +306,7 @@ function vLogin(){return `<h1>${user?"Signed in":"Sign in to save online"}</h1>$
 
 function vDip(key){
  const r=S.cur,d=r[key],op=key==="dipOpen",L=r.last;
- return `<h1>${op?"Opening dipstick":"Closing dipstick"}</h1><p class="mute">${op?"Beginning stock for each product, before the first sale.":"Measure each tank now, after the last sale."}</p>
+ return `<h1>${op?"Opening dipstick":"Closing dipstick"}</h1><p class="mute">${op?"Beginning stock for each product, before the first sale. Type the cm and check the liters.":"Measure each tank now, after the last sale. Type the cm and check the liters."}</p>
  ${prods(r).map(p=>`<div class="card"><h2>${pd(p)}${PROD[p]}</h2><div class="two"><div><label style="margin-top:0" for="cm${p}">Dipstick (cm)</label><input class="n" inputmode="decimal" id="cm${p}" data-dcm="${p}" data-k="${key}" value="${d[p]?.cm??""}"></div>
  <div><label style="margin-top:0" for="l${p}">Liters</label><input class="n" inputmode="decimal" id="l${p}" data-dl="${p}" data-k="${key}" value="${val(d[p]?.l)}"></div></div>
  <div class="mute" id="dn${p}" style="margin-top:6px">${op&&L?dipNote(p):""}</div></div>`).join("")}
