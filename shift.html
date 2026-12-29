@@ -221,7 +221,7 @@ async function sync(){
   for(const r of all())if(r._dirty&&!r._conflict)await pushReport(r);
  }catch(e){syncErr=e.message||String(e);}
  syncing=false;store();head();if(again){again=false;sync();}}
-function photoIds(r){return [...Object.values(r.mOpen),...Object.values(r.mClose),...r.moves].map(x=>x.photo).filter(Boolean);}
+function photoIds(r){return [...Object.values(r.mOpen),...Object.values(r.mClose),...r.moves,...(r.deleted||[])].map(x=>x.photo).filter(Boolean);}
 async function pushReport(r){
  if(!isUuid(r.branch_id)){const b=S.branches.find(b=>b.code===r.branch_code);if(!b||!isUuid(b.id))throw Error("Station list not loaded yet");r.branch_id=b.id;}
  r._up=r._up||[];
@@ -320,9 +320,10 @@ function vMeter(key){
  ${[1,2].map(n=>{const g=hs.filter(h=>h.pump===n);return g.length?`<h2 style="margin-top:18px">Pump ${n}</h2>`+g.map((h,i)=>hoseCard(h,i+1,M[h.id],op)).join(""):"";}).join("")}
  <div class="msg bad" id="err"></div><div class="foot"><button class="main" data-a="meterNext">${op?"Start the shift":"Next: closing dipstick"}</button><button data-a="prev">${op?"Back":"Back to shift"}</button></div>`;}
 const hoseName=(h,r)=>`Pump ${h.pump}, hose ${active(r).filter(x=>x.pump===h.pump).indexOf(h)+1} ${PROD[h.product]}`;
+let delAsk=null;
 function hoseCard(h,i,m,op){
  const r=S.cur;
- if(hoseOpen?.id!==h.id)return `<div class="card"><div class="row"><h2 style="margin:0">${pd(h.product)}Hose ${i} ${PROD[h.product]}</h2><button data-a="hose" data-v="${h.id}">${m?"Edit":"Enter"}</button></div>${m?`<div class="two" style="margin-top:8px"><div><div class="mute">Liters</div><b>${f2(m.l)}</b></div><div><div class="mute">Sales (₱)</div><b>${f2(m.s)}</b></div></div>${m.warn?`<div class="msg warn">${esc(m.warn)}</div>`:""}`:""}</div>`;
+ if(hoseOpen?.id!==h.id)return `<div class="card"><div class="row"><h2 style="margin:0">${pd(h.product)}Hose ${i} ${PROD[h.product]}</h2><div style="display:flex;gap:8px;flex:none">${m?`<button data-a="hoseDel" data-v="${h.id}" style="color:var(--bad)">Delete</button>`:""}<button data-a="hose" data-v="${h.id}">${m?"Edit":"Enter"}</button></div></div>${delAsk===h.id?`<div class="msg bad">Delete this photo and reading? The record keeps a note that it was deleted.<div class="two" style="margin-top:10px"><button data-a="hoseDelNo">Keep</button><button data-a="hoseDelYes" style="color:var(--bad)">Yes, delete</button></div></div>`:""}${m?`<div class="two" style="margin-top:8px"><div><div class="mute">Liters</div><b>${f2(m.l)}</b></div><div><div class="mute">Sales (₱)</div><b>${f2(m.s)}</b></div></div>${m.warn?`<div class="msg warn">${esc(m.warn)}</div>`:""}`:""}</div>`;
  const o=hoseOpen,base=op?r.last?.m?.[h.id]:r.mOpen[h.id];
  return `<div class="card" style="border:2px solid var(--main)"><h2>${pd(h.product)}Hose ${i} ${PROD[h.product]}</h2>
  ${base?`<p class="mute">${op?"Last closing":"Opening"}: ${f2(base.l)} liters, ₱${f2(base.s)}</p>`:""}
@@ -332,7 +333,7 @@ function hoseCard(h,i,m,op){
  <label for="ml">Liters on the meter</label><input class="n" inputmode="decimal" id="ml" data-hf="l" value="${esc(o.l)}">
  <label for="ms">Sales (₱) on the meter</label><input class="n" inputmode="decimal" id="ms" data-hf="s" value="${esc(o.s)}">
  <div class="msg bad" id="herr"></div>${o.warn?`<div class="msg warn">${esc(o.warn)}</div><button class="wide" data-a="hoseSure" style="margin-top:10px">I checked again. The numbers are right</button>`:""}
- <div class="two" style="margin-top:12px"><button data-a="hoseX">Cancel</button><button class="main" style="min-height:48px" data-a="hoseSave">Correct, save</button></div></div>`;}
+ <button class="main" style="margin-top:12px" data-a="hoseSave">Correct, save</button><div class="two" style="margin-top:10px"><button data-a="hoseClear">Clear</button><button data-a="hoseX">Cancel</button></div></div>`;}
 
 function moveLine(m,r,ro){
  const f=m.kind.startsWith("fuel"),inn=m.kind==="fuel_in"||m.kind==="cash_in";
@@ -383,7 +384,7 @@ function vResult(){const r=S.cur;return `<h1>Supposed vs actual</h1>${resultHtml
  <div class="foot"><button class="main" data-a="finish">Close and lock this shift</button><button data-a="prev">Recount</button></div>`;}
 function vOne(){const r=shown;return `<h1>${esc(r.branch_code)} ${r.shift}, ${niceDate(r.shift_date)}</h1><p class="mute">${esc(r.cashier.name)} · PA ${esc(r.pa.name)} · closed ${time(r.closed_at)}${(r.counts||[]).length>1?` · counted ${r.counts.length} times (${r.counts.map(x=>peso(x.t)).join(", ")})`:""}</p>${resultHtml(r)}
  ${r.note?`<div class="card"><h2>Remarks</h2>${esc(r.note)}</div>`:""}${r.moves.length?`<div class="card"><h2>In and out</h2>${r.moves.map(m=>moveLine(m,r,true)).join("")}</div>`:""}
- <details class="card"><summary><b>Meter readings and photos</b></summary>${active(r).map(h=>`<h2 style="margin-top:14px">${hoseName(h,r)}</h2>${[["Opening",r.mOpen[h.id]],["Closing",r.mClose[h.id]]].map(([t,m])=>`<p style="margin:8px 0 0">${t}: ${f2(m.l)} L, ₱${f2(m.s)}<br><span class="mute">${aiNote(m)}</span></p>${m.warn?`<div class="msg warn">${esc(m.warn)}</div>`:""}<img class="shot" data-a="zoom" data-p="${m.photo}" alt="${t} meter photo">`).join("")}`).join("")}</details>
+ <details class="card"><summary><b>Meter readings and photos</b></summary>${active(r).map(h=>`<h2 style="margin-top:14px">${hoseName(h,r)}</h2>${[["Opening",r.mOpen[h.id]],["Closing",r.mClose[h.id]]].map(([t,m])=>`<p style="margin:8px 0 0">${t}: ${f2(m.l)} L, ₱${f2(m.s)}<br><span class="mute">${aiNote(m)}</span></p>${m.warn?`<div class="msg warn">${esc(m.warn)}</div>`:""}<img class="shot" data-a="zoom" data-p="${m.photo}" alt="${t} meter photo">`).join("")}`).join("")}${(r.deleted||[]).length?`<h2 style="margin-top:14px">Deleted readings</h2>${r.deleted.map(x=>`<p style="margin:8px 0 0">${x.when}, ${hoseName(r.hoses.find(h=>h.id===x.hose),r)}: ${f2(x.l)} L, ₱${f2(x.s)} <span class="mute">deleted ${time(x.at)}</span></p><img class="shot" data-a="zoom" data-p="${x.photo}" alt="Deleted meter photo">`).join("")}`:""}</details>
  <div class="foot"><button class="main" data-a="copy">Copy report as text</button><button data-a="past">Past shifts</button><button data-a="home">Home</button></div><div class="msg ok" id="note"></div>`;}
 function vPast(){const m={};for(const r of [...(cloudList||[]),...S.hist])m[r.id]=r;const a=Object.values(m).filter(r=>r.closed_at).sort((x,y)=>y.closed_at.localeCompare(x.closed_at));
  return `<h1>Past shifts</h1><div class="card">${a.map(r=>{const c=calc(r);return `<div class="item"><div><b>${esc(r.branch_code)} ${r.shift}</b> ${niceDate(r.shift_date)}<div class="mute">${esc(r.cashier.name)} · ${peso(c.sales)} · ${c.cashDiff===0?"exact":(c.cashDiff<0?"short ":"over ")+peso(Math.abs(c.cashDiff))}</div></div><button data-a="one" data-v="${r.id}">Open</button></div>`;}).join("")||`<p class="mute" style="margin:0">No closed shifts yet.</p>`}</div><button class="wide" data-a="home">Home</button>`;}
@@ -428,7 +429,7 @@ function hoseCommit(l,s,w){const r=S.cur,M=r[r.step==="meter"?"mOpen":"mClose"],
  M[hoseOpen.id]={l,s,photo:hoseOpen.photo,ai:hoseOpen.ai||undefined,at:new Date().toISOString(),warn:w||undefined,was:old&&(old.l!==l||old.s!==s)?[...(old.was||[]),{l:old.l,s:old.s,at:old.at}]:old?.was};
  const next=active(r).find(h=>!M[h.id]);hoseOpen=next?newHose(next.id,M):null;touch();render();}
 const newHose=(id,M)=>({id,l:M[id]?val(M[id].l):"",s:M[id]?val(M[id].s):"",photo:M[id]?.photo||null,ai:M[id]?.ai||null,typed:{},read:"",warn:""});
-function go(step){S.cur.step=step;form=null;hoseOpen=null;if(step==="meter"||step==="cmeter"){const M=S.cur[step==="meter"?"mOpen":"mClose"],n=active(S.cur).find(h=>!M[h.id]);if(n)hoseOpen=newHose(n.id,M);}touch();render(true);}
+function go(step){S.cur.step=step;form=null;hoseOpen=null;delAsk=null;if(step==="meter"||step==="cmeter"){const M=S.cur[step==="meter"?"mOpen":"mClose"],n=active(S.cur).find(h=>!M[h.id]);if(n)hoseOpen=newHose(n.id,M);}touch();render(true);}
 
 /* ===== Buttons ===== */
 let busy=false;
@@ -461,6 +462,11 @@ const A={
  prev(){const r=S.cur,s=r.step;if(s==="dip"){view="home";return render(true);}if(s==="result"||s==="cash"||s==="cdip"||s==="cmeter"||s==="duty"||s==="meter")go(STEPS[STEPS.indexOf(s)-1]);},
  dipNext(){const r=S.cur,op=r.step==="dip",d=r[op?"dipOpen":"dipClose"];for(const p of prods(r))if(d[p]?.l==null)return err(`Enter the ${PROD[p]} liters.`);go(op?"meter":"cash");},
  hose(v){const M=S.cur[S.cur.step==="meter"?"mOpen":"mClose"];hoseOpen=newHose(v,M);render();},hoseX(){hoseOpen=null;render();},
+ hoseClear(){const keep=scrollY;hoseOpen={...newHose(hoseOpen.id,{})};render();scrollTo(0,keep);},   // a saved reading stays until the new one is saved
+ hoseDel(v){delAsk=v;render();},hoseDelNo(){delAsk=null;render();},
+ hoseDelYes(){const r=S.cur,op=r.step==="meter",M=r[op?"mOpen":"mClose"],m=M[delAsk];
+  if(m){(r.deleted=r.deleted||[]).push({hose:delAsk,when:op?"Opening":"Closing",l:m.l,s:m.s,photo:m.photo,at:new Date().toISOString()});delete M[delAsk];}
+  if(hoseOpen?.id===delAsk||!hoseOpen)hoseOpen=newHose(delAsk,M);delAsk=null;touch();render();},
 async reread(){const o=hoseOpen,d=await photoGet(o.photo);if(d)readMeter(o,d);},
  hoseSave(){const c=hoseCheck();if(c.e){$("#herr").textContent=c.e;return;}if(c.w){hoseOpen.warn=c.w;return render();}hoseCommit(c.l,c.s);},
  hoseSure(){const c=hoseCheck();if(c.e){$("#herr").textContent=c.e;return;}hoseCommit(c.l,c.s,c.w);},
@@ -539,7 +545,7 @@ document.addEventListener("focusout",e=>{const t=e.target,d=t.dataset;if(d&&(d.d
 document.addEventListener("change",async e=>{const k=e.target.dataset?.photo;if(!k||!e.target.files[0])return;const target=k==="hose"?hoseOpen:form,file=e.target.files[0];
  try{const d=await shrink(file),id=uid();await photoPut(id,d);target.photo=id;if(k==="hose"){target.warn="";target.ai=null;target.typed={};target.l=target.s="";}render();if(k==="hose")readMeter(target,await shrink(file,1600,.85));}catch(x){const m=$("#herr")||$("#err");if(m)m.textContent=x.message;}});
 addEventListener("online",()=>{if(!S.emp.length)loadLists();sync();});addEventListener("offline",head);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(view==="home"&&!S.cur){if(!S.emp.length)loadLists();followOn();}sync();}});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(view==="home"&&!S.cur){loadLists();followOn();}sync();}});
 boot();
 </script>
 </body>
